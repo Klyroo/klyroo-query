@@ -1,5 +1,7 @@
 # Klyroo.Query documentation
 
+The documentation follows the [Diátaxis](https://diataxis.fr/) structure: a tutorial to get running, how-to guides for specific tasks, reference pages for APIs and platforms, and an explanation of the query model.
+
 ## Tutorial
 
 - [Getting started](getting-started.md): install, register, describe a row type, run a request, write it as a URL, and bind a Blazor component.
