@@ -6,7 +6,7 @@ A typed query model for data lists in .NET. It describes search, filter, sort, p
 [![NuGet](https://img.shields.io/nuget/vpre/Klyroo.Query.svg)](https://www.nuget.org/packages/Klyroo.Query)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/klyroo/klyroo-query/blob/main/LICENSE)
 
-You describe a row type once, with a schema built from lambda expressions. A request (filter tree, sort, search, paging, facets) is plain data that serializes to JSON, runs against an in-memory list or an `IQueryable` with the same operators, and has a URL form that survives a round trip. The engine, `Klyroo.Query.Core`, has no UI or ASP.NET Core dependency and runs wherever .NET 10 runs; `Klyroo.Query` adds `QueryState`, which keeps Blazor components in sync with the query string.
+You describe a row type once, with a schema built from lambda expressions. A request (filter tree, sort, search, paging, facets) is plain data that serializes to JSON, runs against an in-memory list or an `IQueryable` with the same operators, and has a URL form that survives a round trip. The engine, `Klyroo.Query.Core`, has no UI or ASP.NET Core dependency and runs wherever .NET 11 runs; `Klyroo.Query` adds `QueryState`, which keeps Blazor components in sync with the query string.
 
 ## Features
 
@@ -31,17 +31,17 @@ You describe a row type once, with a schema built from lambda expressions. A req
 
 To use the library in an app:
 
-- **The .NET 10 SDK**, and an app that targets `net10.0`. The packages are prereleases, so every `dotnet add package` command needs `--prerelease`.
-- **`Klyroo.Query.Core`** has no other prerequisite: it runs in any .NET 10 app (console, worker, API, MAUI view model).
+- **The .NET 11 SDK**, and an app that targets `net11.0`. The packages are prereleases, so every `dotnet add package` command needs `--prerelease`.
+- **`Klyroo.Query.Core`** has no other prerequisite: it runs in any .NET 11 app (console, worker, API, MAUI view model).
 - **`Klyroo.Query`** needs a Blazor app (Blazor Web App or .NET MAUI Blazor Hybrid) and `AddKlyrooQuery()` in `Program.cs`. It works in every render mode; static server rendering cannot navigate, so links carry the state there.
 - **`Klyroo.Query.EntityFrameworkCore`** needs Entity Framework Core 10.0.15 or later and a provider for your database.
 
-To build this repository you need the .NET 10 SDK (a newer SDK works too, see `global.json`). See [Contributing](https://github.com/klyroo/klyroo-query/blob/main/CONTRIBUTING.md).
+To build this repository you need the .NET 11 SDK (a newer SDK works too, see `global.json`). See [Contributing](https://github.com/klyroo/klyroo-query/blob/main/CONTRIBUTING.md).
 
 ## Installation
 
 ```bash
-dotnet add package Klyroo.Query.Core --prerelease                  # the engine, for any .NET 10 project
+dotnet add package Klyroo.Query.Core --prerelease                  # the engine, for any .NET 11 project
 dotnet add package Klyroo.Query --prerelease                       # adds QueryState for Blazor (brings Klyroo.Query.Core)
 dotnet add package Klyroo.Query.EntityFrameworkCore --prerelease   # optional, for EF Core
 ```
@@ -163,7 +163,7 @@ Then Blazor. This component binds the `q` key of the URL to a search box. A link
 
 ## Compatibility
 
-- .NET 10 SDK. All three packages target `net10.0`.
+- .NET 11 SDK. All three packages target `net11.0`.
 - `Klyroo.Query.Core` has no platform restriction. It is marked `IsAotCompatible` and `IsTrimmable`, and a console app using the in-memory executor, the URL codecs and the JSON context was published and run with NativeAOT on linux-x64.
 - `Klyroo.Query` works in Blazor Static SSR, Interactive Server, WebAssembly and Auto. Static SSR cannot navigate, so writes are ignored there and links (`HrefWith`) carry the state instead. It declares `browser`, `ios`, `android`, `maccatalyst` and `windows` as supported platforms for .NET MAUI Blazor Hybrid; this repository does not build or test a MAUI app.
 - `Klyroo.Query.EntityFrameworkCore` depends on `Microsoft.EntityFrameworkCore` 10.0.15 or later. The tests of this repository run the `IQueryable` applier on SQLite.

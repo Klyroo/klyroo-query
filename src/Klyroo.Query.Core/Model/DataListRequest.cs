@@ -7,7 +7,7 @@ namespace Klyroo.Query;
 [JsonDerivedType(typeof(Offset), "offset")]
 [JsonDerivedType(typeof(Cursor), "cursor")]
 [JsonDerivedType(typeof(None), "none")]
-public abstract record DataListPaging
+public closed record DataListPaging
 {
     private protected DataListPaging() { }
 

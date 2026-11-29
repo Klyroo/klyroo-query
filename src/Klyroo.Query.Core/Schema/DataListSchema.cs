@@ -150,7 +150,7 @@ public abstract class DataListSchema
         {
             DataListPaging.Offset o => new DataListPaging.Offset(Math.Max(0, o.Skip), ClampTake(o.Take)),
             DataListPaging.Cursor c => c with { Take = ClampTake(c.Take) },
-            var other => other,
+            DataListPaging.None none => none,
         };
 
         var sort = new List<DataListSort>();

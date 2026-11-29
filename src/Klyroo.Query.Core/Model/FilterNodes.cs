@@ -6,7 +6,7 @@ namespace Klyroo.Query;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(FilterRule), "rule")]
 [JsonDerivedType(typeof(DataListFilterGroup), "group")]
-public abstract record DataListFilterNode
+public closed record DataListFilterNode
 {
     private protected DataListFilterNode() { }
 }

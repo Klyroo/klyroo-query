@@ -149,7 +149,7 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 ### Which package do I install?
 
-`Klyroo.Query.Core` for the schema, requests, URL codecs and executors in any .NET 10 project. `Klyroo.Query` when a Blazor app needs `QueryState`; it brings the core. `Klyroo.Query.EntityFrameworkCore` only if you want `EfAsyncQueryExecutor` instead of calling the EF Core operators yourself.
+`Klyroo.Query.Core` for the schema, requests, URL codecs and executors in any .NET 11 project. `Klyroo.Query` when a Blazor app needs `QueryState`; it brings the core. `Klyroo.Query.EntityFrameworkCore` only if you want `EfAsyncQueryExecutor` instead of calling the EF Core operators yourself.
 
 ### Is there a stylesheet or a JavaScript file?
 

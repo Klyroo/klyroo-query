@@ -10,7 +10,7 @@ tagline: A typed query model for data lists in .NET
 
 # The command next to the title on the home page.
 install: |
-  dotnet add package Klyroo.Query.Core --prerelease                  # the engine, for any .NET 10 project
+  dotnet add package Klyroo.Query.Core --prerelease                  # the engine, for any .NET 11 project
   dotnet add package Klyroo.Query --prerelease                       # adds QueryState for Blazor (brings Klyroo.Query.Core)
 
 # The NuGet packages linked from the header.

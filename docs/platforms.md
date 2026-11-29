@@ -6,11 +6,11 @@ What runs where, and what each environment requires. Everything on this page was
 
 | Package | Runs on | Trimming | NativeAOT |
 | :--- | :--- | :--- | :--- |
-| `Klyroo.Query.Core` | Any .NET 10 project | `IsTrimmable` | `IsAotCompatible`; the in-memory executor is verified (see below) |
+| `Klyroo.Query.Core` | Any .NET 11 project | `IsTrimmable` | `IsAotCompatible`; the in-memory executor is verified (see below) |
 | `Klyroo.Query` | Blazor Static SSR, Interactive Server, WebAssembly, Auto; .NET MAUI Blazor Hybrid | `IsTrimmable` | Not marked `IsAotCompatible` |
 | `Klyroo.Query.EntityFrameworkCore` | Wherever EF Core runs | Not marked | Not marked |
 
-All three packages target `net10.0`. `Klyroo.Query` declares `browser`, `ios`, `android`, `maccatalyst` and `windows` as supported platforms; the other two declare none.
+All three packages target `net11.0`. `Klyroo.Query` declares `browser`, `ios`, `android`, `maccatalyst` and `windows` as supported platforms; the other two declare none.
 
 ## Blazor render modes
 
@@ -53,7 +53,7 @@ The CI of this repository builds `Klyroo.Query.Core` with the AOT and trimming a
 
 ## NativeAOT
 
-`Klyroo.Query.Core` sets `IsAotCompatible`. To check a real image, a console app that referenced only `Klyroo.Query.Core` was published with `PublishAot` for linux-x64 (.NET 10) and run. It declared a schema with a collection field and a query-only filter, ran `ExecuteInMemory` with search, filters, facets and cursor paging, round-tripped a state through `DataListStateQuery`, and serialized a request with `DataListJsonContext`. It published without warnings and gave the same results as on CoreCLR. [`examples/AotQueryExample`](../examples/AotQueryExample/Program.cs) is a minimal version of that app; add `<PublishAot>true</PublishAot>` to its project to publish it:
+`Klyroo.Query.Core` sets `IsAotCompatible`. To check a real image, a console app that referenced only `Klyroo.Query.Core` was published with `PublishAot` for linux-x64 (.NET 11) and run. It declared a schema with a collection field and a query-only filter, ran `ExecuteInMemory` with search, filters, facets and cursor paging, round-tripped a state through `DataListStateQuery`, and serialized a request with `DataListJsonContext`. It published without warnings and gave the same results as on CoreCLR. [`examples/AotQueryExample`](../examples/AotQueryExample/Program.cs) is a minimal version of that app; add `<PublishAot>true</PublishAot>` to its project to publish it:
 
 ```bash
 dotnet publish -c Release -r linux-x64

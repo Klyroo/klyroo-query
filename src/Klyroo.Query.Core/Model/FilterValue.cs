@@ -15,7 +15,7 @@ namespace Klyroo.Query;
 [JsonDerivedType(typeof(Moment), "moment")]
 [JsonDerivedType(typeof(List), "list")]
 [JsonDerivedType(typeof(Range), "range")]
-public abstract record FilterValue
+public closed record FilterValue
 {
     private protected FilterValue() { }
 
