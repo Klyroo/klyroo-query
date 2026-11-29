@@ -31,10 +31,10 @@ jobs:
       run:
         working-directory: klyroo-query
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: klyroo-query
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
       - name: Resolve and check the version
@@ -68,7 +68,7 @@ jobs:
           v="${{ steps.version.outputs.version }}"
           awk -v v="$v" 'index($0, "## [" v "]") == 1 {on=1; next} on && /^## \[/ {exit} on' CHANGELOG.md > ./artifacts/release-notes.md
           if [ ! -s ./artifacts/release-notes.md ]; then echo "::warning::No CHANGELOG.md section for $v"; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: |
@@ -81,13 +81,18 @@ jobs:
     runs-on: ubuntu-latest
     environment: nuget
     permissions:
-      contents: write  # create the GitHub Release
-      id-token: write  # NuGet Trusted Publishing (OIDC)
+      contents: write      # create the GitHub Release
+      id-token: write      # NuGet Trusted Publishing (OIDC) & SLSA provenance
+      attestations: write  # SLSA build provenance
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release
           path: release
+      - name: Attest build provenance (SLSA)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/nupkgs/*.nupkg
       - name: NuGet login (OIDC, short-lived API key)
         id: login
         uses: NuGet/login@v1
