@@ -4,9 +4,39 @@ A typed query model for data lists in .NET. It describes search, filter, sort, p
 
 [![CI](https://github.com/klyroo/klyroo-query/actions/workflows/ci.yml/badge.svg)](https://github.com/klyroo/klyroo-query/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/vpre/Klyroo.Query.svg)](https://www.nuget.org/packages/Klyroo.Query)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/klyroo/klyroo-query/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/klyroo/klyroo-query/blob/main/LICENSE) [![Docs](https://img.shields.io/badge/docs-query.klyroo.xyz-ff4154)](https://query.klyroo.xyz/) [![Good first issues](https://img.shields.io/github/issues/Klyroo/klyroo-query/good%20first%20issue?label=good%20first%20issues&color=7057ff)](https://github.com/Klyroo/klyroo-query/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
 
-You describe a row type once, with a schema built from lambda expressions. A request (filter tree, sort, search, paging, facets) is plain data that serializes to JSON, runs against an in-memory list or an `IQueryable` with the same operators, and has a URL form that survives a round trip. The engine, `Klyroo.Query.Core`, has no UI or ASP.NET Core dependency and runs wherever .NET 11 runs; `Klyroo.Query` adds `QueryState`, which keeps Blazor components in sync with the query string.
+[![The Klyroo.Query playground: knobs for a search, filter rules, sorts and paging on the left, the rows of 200 sample employees that match in the middle, and the request as C# on the right](https://raw.githubusercontent.com/Klyroo/klyroo-query/main/.github/assets/playground-light.png)](https://klyroo.xyz/playground/query/)
+
+**[Documentation](https://query.klyroo.xyz/)** · **[Open the playground](https://klyroo.xyz/playground/query/)** · [Getting started](docs/getting-started.md) · [Guides](docs/guides.md) · [Contributing](CONTRIBUTING.md)
+
+You describe a row type once, with a schema built from lambda expressions. A request (filter tree, sort, search, paging, facets) is plain data that serializes to JSON, runs against an in-memory list or an `IQueryable` with the same operators, and has a URL form that survives a round trip. The engine, `Klyroo.Query.Core`, has no UI or ASP.NET Core dependency and runs wherever .NET 10 or .NET 11 runs; `Klyroo.Query` adds `QueryState`, which keeps Blazor components in sync with the query string.
+
+## Why Klyroo.Query
+
+A list endpoint or a list page needs the same plumbing every time: parse what the client asked for, refuse what it should not ask for, turn it into a query, page it and count it. Klyroo.Query gives you that plumbing once, from a schema, whether the caller is an API client, a background job or a Blazor component:
+
+- **Clients cannot widen a query.** `Sanitize` drops unknown keys, operators a filter does not allow, malformed values and oversized pages, and bounds the number of rules, list values and nested groups, so an endpoint that accepts filters from the outside only runs the filters your schema declares. `ExecuteInMemory` and `Apply` call it too.
+- **The request is already a wire format.** `DataListRequest` and `DataListResult<T>` serialize with System.Text.Json through the source-generated `DataListJsonContext`, so a minimal API can take a request as a POST body, and a GET endpoint can read the URL a Blazor list writes with `DataListStateQuery.FromQuery`.
+- **One request, in memory or in SQL.** `ExecuteInMemory` and the `IQueryable` applier build their predicates from the same definition of each operator, so a schema you test against a list behaves the same on EF Core, apart from the differences the docs list (text case, text sort order and a few provider limits).
+- **Paging that holds when rows change.** Keyset cursor paging sorts nulls last and breaks ties on the row key, so rows added between two page loads never make a page repeat or skip a row, and a cursor that does not decode ends the walk with an empty page instead of an error.
+- **Facet counts come with the page.** A request can ask for option counts per filter, with or without the facet's own filter applied (`FacetMode.ExcludeSelf` or `IncludeSelf`), and `FacetQueries` turns them into queries a database provider runs.
+- **The URL is the state in Blazor.** `QueryState` binds query keys to typed values and records, so Back, a bookmarked link and a page rendered without interactivity show the same list, and a hand-edited URL falls back to the defaults instead of throwing.
+
+The [playground](https://klyroo.xyz/playground/query/) builds a `DataListRequest` from knobs (a search, filter rules in a group and a nested group, two sorts, offset or cursor paging and facets), runs it over 200 sample employees in memory, and shows the request as C#, as JSON and as the URL a list would write.
+
+## What you can build
+
+| You want | Start with |
+| :--- | :--- |
+| An HTTP endpoint that takes search, filters, sort and paging from any client | [Answer requests from an API endpoint](docs/guides.md#answer-requests-from-an-api-endpoint) |
+| A filtered, paged list read from a database through EF Core, with facet counts | [Run a request on EF Core](docs/guides.md#run-a-request-on-ef-core) |
+| Search and filters over rows you already hold in memory | [Run a request in memory](docs/guides.md#run-a-request-in-memory) |
+| A Blazor page whose search, page and filters live in the URL | [Bind several query keys to one record](docs/guides.md#bind-several-query-keys-to-one-record) |
+| A list that changes its state with plain links, without interactivity | [Link to a state in static server rendering](docs/guides.md#link-to-a-state-in-static-server-rendering) |
+| Date filters that mean the user's day, not the server's | [Filter dates in the user's time zone](docs/guides.md#filter-dates-in-the-users-time-zone) |
+| A query key for a type of your own, such as an amount with a currency | [Write a codec for your own type](docs/guides.md#write-a-codec-for-your-own-type) |
+| Your own list component on top of the query layer | [Build your own list component on the query layer](docs/guides.md#build-your-own-list-component-on-the-query-layer) |
 
 ## Features
 
@@ -31,17 +61,17 @@ You describe a row type once, with a schema built from lambda expressions. A req
 
 To use the library in an app:
 
-- **The .NET 11 SDK**, and an app that targets `net11.0`. The packages are prereleases, so every `dotnet add package` command needs `--prerelease`.
-- **`Klyroo.Query.Core`** has no other prerequisite: it runs in any .NET 11 app (console, worker, API, MAUI view model).
+- **The .NET 10 or .NET 11 SDK**, and an app that targets `net10.0` or `net11.0`. The packages are prereleases, so every `dotnet add package` command needs `--prerelease`.
+- **`Klyroo.Query.Core`** has no other prerequisite: it runs in any .NET 10 or .NET 11 app (console, worker, API, MAUI view model).
 - **`Klyroo.Query`** needs a Blazor app (Blazor Web App or .NET MAUI Blazor Hybrid) and `AddKlyrooQuery()` in `Program.cs`. It works in every render mode; static server rendering cannot navigate, so links carry the state there.
-- **`Klyroo.Query.EntityFrameworkCore`** needs Entity Framework Core 10.0.15 or later and a provider for your database.
+- **`Klyroo.Query.EntityFrameworkCore`** needs Entity Framework Core (10.0.0 or later in a `net10.0` app, 11.0.0 or later in a `net11.0` app) and a provider for your database.
 
 To build this repository you need the .NET 11 SDK (a newer SDK works too, see `global.json`). See [Contributing](https://github.com/klyroo/klyroo-query/blob/main/CONTRIBUTING.md).
 
 ## Installation
 
 ```bash
-dotnet add package Klyroo.Query.Core --prerelease                  # the engine, for any .NET 11 project
+dotnet add package Klyroo.Query.Core --prerelease                  # the engine, for any .NET 10 or .NET 11 project
 dotnet add package Klyroo.Query --prerelease                       # adds QueryState for Blazor (brings Klyroo.Query.Core)
 dotnet add package Klyroo.Query.EntityFrameworkCore --prerelease   # optional, for EF Core
 ```
@@ -163,10 +193,10 @@ Then Blazor. This component binds the `q` key of the URL to a search box. A link
 
 ## Compatibility
 
-- .NET 11 SDK. All three packages target `net11.0`.
+- .NET 10 and .NET 11: the three packages target `net10.0` and `net11.0`, and building this repository needs the .NET 11 SDK (`global.json`).
 - `Klyroo.Query.Core` has no platform restriction. It is marked `IsAotCompatible` and `IsTrimmable`, and a console app using the in-memory executor, the URL codecs and the JSON context was published and run with NativeAOT on linux-x64.
 - `Klyroo.Query` works in Blazor Static SSR, Interactive Server, WebAssembly and Auto. Static SSR cannot navigate, so writes are ignored there and links (`HrefWith`) carry the state instead. It declares `browser`, `ios`, `android`, `maccatalyst` and `windows` as supported platforms for .NET MAUI Blazor Hybrid; this repository does not build or test a MAUI app.
-- `Klyroo.Query.EntityFrameworkCore` depends on `Microsoft.EntityFrameworkCore` 10.0.15 or later. The tests of this repository run the `IQueryable` applier on SQLite.
+- `Klyroo.Query.EntityFrameworkCore` depends on `Microsoft.EntityFrameworkCore` 10.0.0 or later for `net10.0` and 11.0.0 or later for `net11.0`. The tests of this repository run the `IQueryable` applier on SQLite.
 
 ## Klyroo ecosystem
 
@@ -180,15 +210,25 @@ Klyroo is a family of independent .NET libraries that compose. Each one has its 
 | [Klyroo.Form](https://github.com/klyroo/klyroo-form) | Schema-driven forms, validation and wizards |
 | [Klyroo.Dashboard](https://github.com/klyroo/klyroo-dashboard) | Dashboard controller, filters and Blazor blocks: stats, gauges, charts, tables and feeds |
 | [Klyroo.Display](https://github.com/klyroo/klyroo-display) | Code highlighting, secret and file list components, media player controls and file preview |
-| [Klyroo.Spreadsheet](https://github.com/klyroo/klyroo-spreadsheet) | Import wizard for CSV, TSV and pasted data, with column and value mapping |
+| [Klyroo.Spreadsheet](https://github.com/klyroo/klyroo-spreadsheet) | Import wizard for CSV, TSV, Excel and pasted data, with column and value mapping |
 | [Klyroo.Agent](https://github.com/klyroo/klyroo-agent) | Bridge that lets AI agents read and act on Klyroo forms, dashboards and imports |
 | [Klyroo.Hotkey](https://github.com/klyroo/klyroo-hotkey) | Server-side .NET client for Hotkey cloud browsers, human handoffs and signed webhooks |
 | [Klyroo.Stack](https://github.com/klyroo/klyroo-stack) | Meta-package, MCP documentation server and `dotnet new` templates |
 
 ## Contributing
 
-Contributions are welcome. Read [CONTRIBUTING.md](https://github.com/klyroo/klyroo-query/blob/main/CONTRIBUTING.md) before opening a pull request, and follow the
-[code of conduct](https://github.com/klyroo/klyroo-query/blob/main/CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](https://github.com/klyroo/klyroo-query/blob/main/SECURITY.md).
+Klyroo.Query is built in the open, and a contribution of any size helps, from a typo in a guide to a new codec. A few places to start:
+
+- **Pick a [good first issue](https://github.com/Klyroo/klyroo-query/issues?q=is%3Aopen+label%3A%22good+first+issue%22).** Each one names the files to touch and how to check the result, and you can ask questions on the issue itself.
+- **Pin down a documented behavior with a test.** Some behaviors the guides promise have no test yet: `QueryGroup<TRecord>` (prefixed keys, defaults left out of the URL, a key claimed twice) and the day boundaries of a date filter in a time zone are two of them. A test in `tests/Klyroo.Query.Tests` is a complete pull request.
+- **Improve the documentation.** Every page of [query.klyroo.xyz](https://query.klyroo.xyz/) has an "Edit this page" link to its Markdown file in `docs/`.
+- **Report what surprised you.** A bug report with a minimal reproduction, or a question in [Discussions](https://github.com/Klyroo/klyroo-query/discussions), shows us where the library or its docs fall short.
+
+[CONTRIBUTING.md](https://github.com/klyroo/klyroo-query/blob/main/CONTRIBUTING.md) walks you from a fresh clone to an open pull request, with a map of the code. Please follow the [code of conduct](https://github.com/klyroo/klyroo-query/blob/main/CODE_OF_CONDUCT.md), and report security issues privately as described in [SECURITY.md](https://github.com/klyroo/klyroo-query/blob/main/SECURITY.md).
+
+The [contributor graph](https://github.com/Klyroo/klyroo-query/graphs/contributors) lists everyone who has helped build Klyroo.Query.
+
+[![Contributors to Klyroo.Query](https://contrib.rocks/image?repo=Klyroo/klyroo-query)](https://github.com/Klyroo/klyroo-query/graphs/contributors)
 
 ## License
 
