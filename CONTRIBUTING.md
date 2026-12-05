@@ -12,9 +12,9 @@ You do not need to write C# to make a difference here, and none of these needs p
 | Add a test | `tests/Klyroo.Query.Tests` (xUnit, bUnit for `QueryState`, EF Core on SQLite) | Some behaviors the guides promise have no test: `QueryGroup<TRecord>` has none, and no test checks the day boundaries of a date filter in a time zone or `StoresLocalTime()`. A test that pins one down is always welcome. |
 | Improve the docs | `README.md` and `docs/` | Every page of [query.klyroo.xyz](https://query.klyroo.xyz/) links to its source with "Edit this page". A clearer sentence, a missing step or a fixed example all count. |
 | Add a codec | `src/Klyroo.Query.Core/Codecs/QueryCodecs.cs` | A codec for a common value type turns a URL key into a typed value. It must round-trip, use the invariant culture and return `false` instead of throwing on bad input. |
-| Help someone else | [Discussions](https://github.com/Klyroo/klyroo-query/discussions) and open issues | Reproducing a reported bug, or answering a question you know the answer to, saves a maintainer an hour. |
+| Help someone else | [Discussions](https://github.com/Klyroo/klyroo-query/discussions) and open issues | Reproducing a reported bug, or answering a question you know the answer to, saves a maintainer time. |
 
-For anything larger than a bug fix (a new operator, a new filter kind, a change of the URL form or of behavior), open an issue or a discussion first so the design is agreed before you write code. That conversation is short, and it avoids a pull request that cannot be merged as written.
+For anything larger than a bug fix (a new operator, a new filter kind, a change of the URL form or of behavior), open an issue or a discussion first so the design is agreed before you write code. That conversation avoids a pull request that cannot be merged as written.
 
 ## Your first pull request
 
@@ -29,7 +29,7 @@ For anything larger than a bug fix (a new operator, a new filter kind, a change 
 
    ```bash
    mkdir klyroo && cd klyroo
-   for r in ui query table form dashboard display spreadsheet agent stack; do
+   for r in ui query table form dashboard display spreadsheet agent hotkey stack; do
      git clone https://github.com/klyroo/klyroo-$r.git
    done
    cd klyroo-query
@@ -112,7 +112,7 @@ A few rules keep the README and the site in agreement:
 - The site does not render raw HTML, so write plain Markdown.
 - The home page reads the `Features` list, the `Packages` table and the `Klyroo ecosystem` table of the README: keep their headings and their shape.
 - A line made only of linked images (the badges, the screenshot, the contributors) is shown on GitHub and left out of the site, which has its own header and demonstration.
-- Images in the README use absolute `https://raw.githubusercontent.com/...` addresses: the site does not serve files from the repository.
+- Images use absolute `https://` addresses, and an image stored in the repository is linked through `https://raw.githubusercontent.com/...`: the site does not serve files from the repository.
 
 Preview it from the folder that holds this repository, `klyroo-stack` and `klyroo-ui`:
 
@@ -154,7 +154,7 @@ A maintainer reviews every pull request. Expect questions about the public API, 
 
 ## Versioning and releases
 
-Klyroo.Query follows [Semantic Versioning](https://semver.org/). While the version is `0.x`, minor versions may contain breaking changes, always listed in the changelog. The version lives in `build/Version.props` (`VersionPrefix` / `VersionSuffix`) and is the same in the nine Klyroo repositories, which release together. Maintainers release by bumping it in each of them, moving the `Unreleased` changelog entries under the new version, and running `build/tag-release.sh` from klyroo-stack: it checks that every repository is clean, on an up-to-date `main`, at that version and with a changelog section for it, then `--tag` creates the `v<version>` tags without pushing them. Pushing the tags starts the release workflows. Klyroo.Query references no sibling repository; the workflow checks that the tag matches the version, builds, tests, packs, and waits for approval before publishing to NuGet and creating the GitHub Release.
+Klyroo.Query follows [Semantic Versioning](https://semver.org/). While the version is `0.x`, minor versions may contain breaking changes, always listed in the changelog. The version lives in `build/Version.props` (`VersionPrefix` / `VersionSuffix`) and is the same in the ten Klyroo repositories, which release together. Maintainers release by bumping it in each of them, moving the `Unreleased` changelog entries under the new version, and running `build/tag-release.sh` from klyroo-stack: it checks that every repository is clean, on an up-to-date `main`, at that version and with a changelog section for it, then `--tag` creates the `v<version>` tags without pushing them. Pushing the tags starts the release workflows. Klyroo.Query references no sibling repository; the workflow checks that the tag matches the version, builds, tests, packs, and waits for approval before publishing to NuGet and creating the GitHub Release.
 
 ## Issues
 
@@ -166,6 +166,6 @@ Klyroo.Query follows [Semantic Versioning](https://semver.org/). While the versi
 
 ## Recognition
 
-Every contributor appears in the contributors section of the README and in the [contributor graph](https://github.com/Klyroo/klyroo-query/graphs/contributors) of the repository once their first pull request is merged.
+Once your first pull request is merged, your name appears in the [contributor graph](https://github.com/Klyroo/klyroo-query/graphs/contributors) of the repository, and in the contributors image of the README the next time contrib.rocks refreshes it.
 
 By contributing you agree that your contribution is licensed under the [MIT License](./LICENSE) and that you follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
