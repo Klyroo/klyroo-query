@@ -6,11 +6,11 @@ What runs where, and what each environment requires. Everything on this page was
 
 | Package | Runs on | Trimming | NativeAOT |
 | :--- | :--- | :--- | :--- |
-| `Klyroo.Query.Core` | Any .NET 11 project | `IsTrimmable` | `IsAotCompatible`; the in-memory executor is verified (see below) |
+| `Klyroo.Query.Core` | Any .NET 10 or .NET 11 project | `IsTrimmable` | `IsAotCompatible`; the in-memory executor is verified (see below) |
 | `Klyroo.Query` | Blazor Static SSR, Interactive Server, WebAssembly, Auto; .NET MAUI Blazor Hybrid | `IsTrimmable` | Not marked `IsAotCompatible` |
 | `Klyroo.Query.EntityFrameworkCore` | Wherever EF Core runs | Not marked | Not marked |
 
-All three packages target `net11.0`. `Klyroo.Query` declares `browser`, `ios`, `android`, `maccatalyst` and `windows` as supported platforms; the other two declare none.
+All three packages target `net10.0` and `net11.0`. `Klyroo.Query` declares `browser`, `ios`, `android`, `maccatalyst` and `windows` as supported platforms; the other two declare none.
 
 ## Blazor render modes
 
