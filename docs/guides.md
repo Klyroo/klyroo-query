@@ -195,6 +195,10 @@ app.MapPost("/api/customers/query", (DataListRequest request) =>
     // Never trust a request: unknown keys, operators and sizes are dropped here.
     DataListRequest clean = schema.Sanitize(request);
 
+    // Sanitize keeps a request without paging, which returns every row: a client gets a page.
+    if (clean.Paging is DataListPaging.None)
+        clean = clean with { Paging = new DataListPaging.Offset(0, schema.DefaultPageSize) };
+
     // A query-only filter is for you to apply. The in-memory executor and Apply ignore it.
     bool archived = schema.QueryFilterRules(clean)
         .Any(rule => rule is { Key: "archived", Value: FilterValue.Boolean { Value: true } });
@@ -232,9 +236,10 @@ The POST endpoint reads the request from the body. A client sends this JSON; pol
 }
 ```
 
-Three points matter here:
+Four points matter here:
 
 - Call `Sanitize` on every request you receive. It clamps the page size to `MaxPageSize`, drops unknown keys, unknown or repeated sort keys, operators the filter does not allow and values of the wrong shape, bounds the number of rules, list values and nested groups, and cuts the search and the text of a `contains` rule to `MaxSearchLength` characters. `ExecuteInMemory` and `Apply` call it too, but your own code reads the request before them (for the query-only filter above).
+- `Sanitize` keeps `DataListPaging.None`, because server code uses it to read every row (a total, an export). A client that leaves `paging` out of the JSON sends exactly that, so an endpoint replaces it with a page, as the POST endpoint does. Over a database, a request without paging loads the whole table.
 - Authorization is yours. Restrict the rows before the request is applied, as the endpoint does with `visible`. A request can only narrow what you pass in.
 - The GET endpoint shows that the URL written by the components is also a valid API URL: the same `DataListStateQuery.FromQuery` reads it. The `timeZone` argument is the zone in which a date without an offset is read; see [Filter dates in the user's time zone](#filter-dates-in-the-users-time-zone).
 

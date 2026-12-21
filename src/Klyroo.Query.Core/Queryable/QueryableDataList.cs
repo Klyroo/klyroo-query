@@ -135,7 +135,9 @@ public static class QueryableDataList
     /// Builds the queries of a request. The request is first passed through <see cref="DataListSchema.Sanitize(DataListRequest)"/>, and query-only filters
     /// are skipped (read them with <see cref="DataListSchema.QueryFilterRules"/> and apply them to <paramref name="source"/> before this call).
     /// Rows are ordered by the sort (the schema default when the request has none), nulls last in both directions, then by the row key when the schema has
-    /// one, so that pages never repeat or skip a row. Cursor paging is a keyset <c>WHERE</c> over the sort values and the row key.
+    /// one, so that pages never repeat or skip a row. Cursor paging is a keyset <c>WHERE</c> over the sort values and the row key. Without a row key, rows that
+    /// tie on the sort (or every row, when there is no sort) come in an order the database chooses, which can change between two queries, so offset pages can
+    /// repeat or skip them: declare <c>RowKey</c> for a list read from a database.
     /// </summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="schema">The schema of the rows.</param>

@@ -21,7 +21,7 @@ The library is split along the line between what a list means and where it is sh
 
 `Klyroo.Query.Core` knows nothing about Blazor, `NavigationManager` or the DOM, so an API server can reference it to parse the same URLs and answer the same requests as the components. `Klyroo.Query` depends on it and adds the part that needs a router. `Klyroo.Query.EntityFrameworkCore` is two static methods around the async operators of EF Core; `Klyroo.Query.Core` itself builds `IQueryable` operators without referencing EF Core.
 
-Klyroo.Table builds data lists on top of these types, which is why `Klyroo.Query` and `Klyroo.Query.Core` expose their internals to it.
+Klyroo.Table builds data lists on top of these types through their public API only: the packages grant no access to their internals outside this repository.
 
 ## Schema, request, state and result
 

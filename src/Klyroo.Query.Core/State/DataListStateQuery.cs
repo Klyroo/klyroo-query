@@ -185,7 +185,7 @@ public static class DataListStateQuery
         return filter is not null && op == filter.DefaultOperator ? "f." + key : "f." + key + "." + OperatorName(op);
     }
 
-    /// <summary>The name of an operator in a query key: its name in camelCase (<c>notContains</c>).</summary>
+    /// <summary>The name of an operator in a query key: its name in camelCase (<c>isAnyOf</c>).</summary>
     /// <param name="op">The operator.</param>
     public static string OperatorName(FilterOperator op) => FilterRuleText.OperatorName(op);
 

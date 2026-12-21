@@ -13,7 +13,7 @@ internal static class FilterRuleText
     /// <summary>The bare token that means "include empty rows" (<c>~</c>).</summary>
     public const string IncludeEmptyToken = "~";
 
-    /// <summary>The URL name of an operator: its name in camelCase (<c>notContains</c>).</summary>
+    /// <summary>The URL name of an operator: its name in camelCase (<c>isAnyOf</c>).</summary>
     /// <param name="op">The operator.</param>
     public static string OperatorName(FilterOperator op) => FieldAccessor.CamelCase(op.ToString());
 
