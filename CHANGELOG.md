@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The option text of a `TimeOnly` field keeps its seconds (`14:30:15`, and the fraction when there is one): it used the short time format, so two times in the same minute made one option that selected neither row.
 - The FAQ headings set only the identifiers in code, so a heading reads as a heading.
 
 ## [0.1.0-preview.2]
