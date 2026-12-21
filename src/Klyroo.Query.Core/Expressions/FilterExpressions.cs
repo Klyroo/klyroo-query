@@ -192,7 +192,7 @@ internal static class FilterExpressions
     /// <summary>The decimal without trailing zeros, so that equal numbers format the same.</summary>
     internal static decimal Normalize(decimal value) => value / 1.000000000000000000000000000000000m;
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The array and generic Enumerable.Contains instantiation use the value type of a field the application declared in its own lambda; that instantiation is what the application's expressions already need. Documented in the README: expression-based schemas need a runtime that can build generic instantiations (CoreCLR, Mono JIT or interpreter), not NativeAOT-only.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only the IQueryable applier builds this array (in memory an option list is a chain of equalities). The array and the Enumerable.Contains instantiation use the value type of a field the application declared in its own lambda. docs/platforms.md documents the applier as a CoreCLR and Mono feature; the in-memory executor is the part verified under NativeAOT.")]
     [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "Same instantiation over a type of the application's own lambda, kept by that lambda.")]
     private static Expression InList(Expression v, Type liftedType, List<object?> values)
     {

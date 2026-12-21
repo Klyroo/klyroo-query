@@ -437,15 +437,15 @@ internal static class QueryableBuilder
     private static readonly MethodInfo EnumerableDistinctDef = Def((Func<IEnumerable<int>, IEnumerable<int>>)Enumerable.Distinct);
     private static readonly MethodInfo StringCompare = typeof(string).GetMethod(nameof(string.Compare), [typeof(string), typeof(string)])!;
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is inferred from the field types of the application's own lambdas; see the README on runtimes.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is inferred from the field types of the application's own lambdas; see docs/platforms.md on runtimes.")]
     public static LambdaExpression Lambda(Expression body, params ParameterExpression[] parameters) => Expression.Lambda(body, parameters);
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is built from the row and element types of the application's own lambdas; see the README on runtimes.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is built from the row and element types of the application's own lambdas; see docs/platforms.md on runtimes.")]
     private static LambdaExpression LambdaOf(Type delegateType, Expression body, params ParameterExpression[] parameters) => Expression.Lambda(delegateType, body, parameters);
 
     private static MethodInfo Def(Delegate method) => method.Method.GetGenericMethodDefinition();
 
-    private const string Justification = "The key and element types are those of fields the application declared in its own lambdas, so the instantiations exist for its expressions already. Expression trees and IQueryable providers need a runtime that builds generic instantiations (CoreCLR, Mono); documented in the README.";
+    private const string Justification = "The key and element types are those of fields the application declared in its own lambdas, so the instantiations exist for its expressions already. Expression trees and IQueryable providers need a runtime that builds generic instantiations (CoreCLR, Mono); documented in docs/platforms.md.";
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = Justification)]
     [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = Justification)]

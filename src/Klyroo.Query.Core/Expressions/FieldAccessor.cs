@@ -101,7 +101,7 @@ internal sealed class FieldAccessor
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "Nullable<T> over a value type that appears in a user expression; the type is already rooted by that expression.")]
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Expression trees already require dynamic code; the library documents it.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Nullable<T> over a value type of the application's own lambda, which its expression already instantiates. examples/AotQueryExample runs enum, DateOnly and TimeOnly fields under NativeAOT; see docs/platforms.md.")]
     internal static Type Lift(Type type) =>
         type.IsValueType && Nullable.GetUnderlyingType(type) is null ? typeof(Nullable<>).MakeGenericType(type) : type;
 
