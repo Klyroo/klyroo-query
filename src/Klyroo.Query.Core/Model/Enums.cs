@@ -95,6 +95,15 @@ public enum FacetMode
     IncludeSelf,
 }
 
+/// <summary>What <see cref="DataListSchema.Sanitize(DataListRequest, DataListPagingPolicy)"/> does with a request that has no paging.</summary>
+public enum DataListPagingPolicy
+{
+    /// <summary><see cref="DataListPaging.None"/> is kept: the request returns every matching row. For server code (an export, a total).</summary>
+    Keep,
+    /// <summary><see cref="DataListPaging.None"/> becomes the first page of <see cref="DataListSchema.DefaultPageSize"/> rows. For an endpoint that takes requests from clients.</summary>
+    RequirePage,
+}
+
 /// <summary>Enums on the wire: camelCase strings matching the URL names (<c>isAnyOf</c>, <c>grid</c>); an integer is rejected.</summary>
 internal sealed class WireEnumConverter<TEnum>() : JsonStringEnumConverter<TEnum>(JsonNamingPolicy.CamelCase, allowIntegerValues: false)
     where TEnum : struct, Enum;

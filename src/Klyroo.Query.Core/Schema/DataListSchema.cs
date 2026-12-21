@@ -150,7 +150,7 @@ public abstract class DataListSchema
     /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep, and the search, the value of a <c>contains</c> rule and the
     /// search of a facet are cut to <see cref="MaxSearchLength"/> characters. A time zone id the server does not know is cleared (UTC).
     /// <see cref="DataListPaging.None"/> is kept as it is: a request without paging returns every matching row, so an endpoint that takes requests from
-    /// clients replaces it with offset or cursor paging before it runs the request.
+    /// clients calls <see cref="Sanitize(DataListRequest, DataListPagingPolicy)"/> with <see cref="DataListPagingPolicy.RequirePage"/> instead.
     /// </remarks>
     public DataListRequest Sanitize(DataListRequest request)
     {
@@ -188,6 +188,22 @@ public abstract class DataListSchema
         var budget = MaxFilterRules;
         var zone = TimeZones.Resolve(request.TimeZone) is null ? null : request.TimeZone;
         return new DataListRequest(paging, sort, SanitizeGroup(request.Filter, ref budget, 0), search, facets, zone);
+    }
+
+    /// <summary>
+    /// <see cref="Sanitize(DataListRequest)"/>, and with <see cref="DataListPagingPolicy.RequirePage"/> a request without paging gets the first page of
+    /// <see cref="DefaultPageSize"/> rows instead of every row. An endpoint that takes requests from clients passes <see cref="DataListPagingPolicy.RequirePage"/>:
+    /// a client that leaves <c>paging</c> out of its JSON sends <see cref="DataListPaging.None"/>.
+    /// </summary>
+    /// <param name="request">The request to clean.</param>
+    /// <param name="paging">What to do with a request that has no paging.</param>
+    public DataListRequest Sanitize(DataListRequest request, DataListPagingPolicy paging)
+    {
+        if (!Enum.IsDefined(paging)) throw new ArgumentOutOfRangeException(nameof(paging));
+        var clean = Sanitize(request);
+        return paging == DataListPagingPolicy.RequirePage && clean.Paging is DataListPaging.None
+            ? clean with { Paging = new DataListPaging.Offset(0, DefaultPageSize) }
+            : clean;
     }
 
     internal const int MaxFacetLimit = 1000;
