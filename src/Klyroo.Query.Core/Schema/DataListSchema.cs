@@ -102,6 +102,12 @@ public abstract class DataListSchema
     /// </summary>
     public int MaxFacetBuckets { get; internal set; } = 1000;
 
+    /// <summary>
+    /// The longest text <see cref="Sanitize(DataListRequest)"/> keeps for the search, for the value of a <c>contains</c> rule and for the search among the options
+    /// of a facet (512 characters unless set); a longer text is cut to it. These texts are searched as substrings in every row, so their length multiplies the work of a request.
+    /// </summary>
+    public int MaxSearchLength { get; internal set; } = 512;
+
     /// <summary>The deepest nesting of filter groups kept by <see cref="Sanitize(DataListRequest)"/>; deeper groups are dropped.</summary>
     public const int MaxFilterDepth = 16;
 
@@ -141,7 +147,10 @@ public abstract class DataListSchema
     /// filters are dropped, the search is dropped when the schema has no search field, a page size is clamped to 1..<see cref="MaxPageSize"/> (zero or
     /// less means <see cref="DefaultPageSize"/>), a negative skip becomes 0 and a facet limit is clamped to 1..1000. Hostile input is bounded: rules without
     /// a key and null nodes are dropped, a list keeps at most <see cref="MaxListValues"/> distinct non-null values, a request keeps at most
-    /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep. A time zone id the server does not know is cleared (UTC).
+    /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep, and the search, the value of a <c>contains</c> rule and the
+    /// search of a facet are cut to <see cref="MaxSearchLength"/> characters. A time zone id the server does not know is cleared (UTC).
+    /// <see cref="DataListPaging.None"/> is kept as it is: a request without paging returns every matching row, so an endpoint that takes requests from
+    /// clients replaces it with offset or cursor paging before it runs the request.
     /// </remarks>
     public DataListRequest Sanitize(DataListRequest request)
     {
@@ -169,10 +178,13 @@ public abstract class DataListSchema
                 Limit = facet.Limit is { } l ? Math.Clamp(l, 1, MaxFacetLimit) : null,
                 Skip = Math.Max(0, facet.Skip),
                 Values = facet.Values is null ? null : [.. facet.Values.Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).Take(MaxListValues)],
+                Search = facet.Search is null ? null : Cut(facet.Search),
             });
         }
 
-        var search = _hasSearch && request.Search is { Term: { } term } && !string.IsNullOrWhiteSpace(term) ? request.Search : null;
+        var search = _hasSearch && request.Search is { Term: { } term } && !string.IsNullOrWhiteSpace(term)
+            ? term.Length > MaxSearchLength ? new DataListSearch(Cut(term.Trim())) : request.Search
+            : null;
         var budget = MaxFilterRules;
         var zone = TimeZones.Resolve(request.TimeZone) is null ? null : request.TimeZone;
         return new DataListRequest(paging, sort, SanitizeGroup(request.Filter, ref budget, 0), search, facets, zone);
@@ -186,6 +198,14 @@ public abstract class DataListSchema
 
     private int ClampTake(int take) => take <= 0 ? DefaultPageSize : Math.Min(take, MaxPageSize);
 
+    // A searched text cut to MaxSearchLength: matching a shorter substring keeps every row the whole text matched. A surrogate pair is never split.
+    private string Cut(string text)
+    {
+        if (text.Length <= MaxSearchLength) return text;
+        var length = char.IsHighSurrogate(text[MaxSearchLength - 1]) ? MaxSearchLength - 1 : MaxSearchLength;
+        return text[..length];
+    }
+
     private DataListFilterGroup SanitizeGroup(DataListFilterGroup? group, ref int budget, int depth)
     {
         var children = new List<DataListFilterNode>();
@@ -198,6 +218,8 @@ public abstract class DataListSchema
                 {
                     var clean = Normalize(rule);
                     if (!filter.IsValid(clean)) break;
+                    if (clean is { Operator: FilterOperator.Contains, Value: FilterValue.Text { Value.Length: var length } text } && length > MaxSearchLength)
+                        clean = clean with { Value = new FilterValue.Text(Cut(text.Value)) };
                     budget--;
                     children.Add(clean);
                     break;

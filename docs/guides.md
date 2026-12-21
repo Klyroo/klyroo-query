@@ -234,7 +234,7 @@ The POST endpoint reads the request from the body. A client sends this JSON; pol
 
 Three points matter here:
 
-- Call `Sanitize` on every request you receive. It clamps the page size to `MaxPageSize`, drops unknown keys, unknown or repeated sort keys, operators the filter does not allow and values of the wrong shape, and bounds the number of rules, list values and nested groups. `ExecuteInMemory` and `Apply` call it too, but your own code reads the request before them (for the query-only filter above).
+- Call `Sanitize` on every request you receive. It clamps the page size to `MaxPageSize`, drops unknown keys, unknown or repeated sort keys, operators the filter does not allow and values of the wrong shape, bounds the number of rules, list values and nested groups, and cuts the search and the text of a `contains` rule to `MaxSearchLength` characters. `ExecuteInMemory` and `Apply` call it too, but your own code reads the request before them (for the query-only filter above).
 - Authorization is yours. Restrict the rows before the request is applied, as the endpoint does with `visible`. A request can only narrow what you pass in.
 - The GET endpoint shows that the URL written by the components is also a valid API URL: the same `DataListStateQuery.FromQuery` reads it. The `timeZone` argument is the zone in which a date without an offset is read; see [Filter dates in the user's time zone](#filter-dates-in-the-users-time-zone).
 
