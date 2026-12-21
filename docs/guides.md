@@ -352,7 +352,7 @@ How it fits together:
 - `FacetQueries` returns one group-by query per requested facet. A facet counts the rows that match the search and the filters, leaving out its own filter unless it asks for `FacetMode.IncludeSelf`, and counts a row once per distinct value even when several elements of a collection carry it (which needs a `RowKey`). At most `MaxFacetBuckets` values are kept, the most counted first, and the result says `Truncated` when more existed.
 - Values travel as parameters, never as literals, and nothing is evaluated on the client: a query the provider cannot translate throws when it runs. `Apply` and `FacetQueries` refuse an in-memory `AsQueryable()` with an `InvalidOperationException`; use `ExecuteInMemory` for those.
 
-The results equal those of `ExecuteInMemory` over the same rows, except where the database decides:
+The results equal those of `ExecuteInMemory` over the same rows (the tests of this repository check every operator and the facets on SQLite), except where the database decides:
 
 - Text case and accents follow the database. The expressions contain no `ToLower`, so `is`, `isNot`, option lists, the sort and facet values follow the collation of the column, and `contains` and the search follow whatever your provider translates `Contains` to. On EF Core 10.0.15 with SQLite `Contains` is case sensitive: a search for `ALICE` finds nothing where the in-memory executor finds `Alice`. Check your provider.
 - Text sorts in the database order, not the natural order of memory.

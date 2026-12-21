@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Tests: `EfCoreParityTests` runs every operator of every filter kind (with and without "include empty"), nested groups, the search and ten facet requests through `Apply` and `FacetQueries` on EF Core with SQLite and through `ExecuteInMemory`, and checks that both return the same rows and counts; all match. The hostile query string test uses the real URL keys (`q`, `p`, `ps`, `s`, `f.*`, `l`, `c`) and checks each bound.
 - The ecosystem table of the README describes Klyroo.Display by what it keeps (code highlighting, secret and file list components, media player controls and file preview), since its read-only display blocks are typed components of Klyroo.UI.
 - `Klyroo.Query.Core` is about 1.5 KB smaller: the internal `DateUnit` is a plain struct instead of a record struct, because nothing compared, printed or deconstructed it. No public API changes.
 

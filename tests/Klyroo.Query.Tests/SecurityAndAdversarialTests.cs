@@ -82,23 +82,45 @@ public sealed class SecurityAndAdversarialTests
     }
 
     [Fact]
-    public void QueryCodec_handles_hostile_query_strings_without_throwing()
+    public void QueryCodec_reads_hostile_query_strings_into_a_bounded_state()
     {
+        // The keys a list writes (q, p, ps, s, f.*, l, c), each with a value meant to break or widen the query.
         var hostile = new Dictionary<string, string?>
         {
             ["q"] = new string('A', 4096),
-            ["page"] = "-999999999999999999999",
-            ["size"] = "2147483647",
-            ["sort"] = "../../../etc/passwd:desc",
-            ["f.name"] = "eq:foo",
-            ["f.__proto__"] = "is:admin",
+            ["p"] = "-5",
+            ["ps"] = "2147483647",
+            ["s"] = "../../../etc/passwd|-amount|-amount|status",
+            ["f.name.eq"] = "foo",
+            ["f.__proto__"] = "admin",
+            ["f.status"] = string.Join(',', Enumerable.Range(0, 2000).Select(i => $"s{i}")),
+            ["f.amount.gt"] = "NaN",
+            ["f.amount.between"] = "10..x",
+            ["l"] = "<script>",
             ["c"] = "%%%invalid%%%",
         };
 
         var state = DataListStateQuery.FromQuery(hostile, Schema);
+
+        Assert.Equal(1, state.Page);
+        Assert.Equal(50, state.PageSize);
+        Assert.Equal([new DataListSort("amount", Descending: true)], state.Sort);
+        Assert.Equal(DataListLayout.Table, state.Layout);
+        var rule = Assert.Single(state.Filters);
+        Assert.Equal(("status", FilterOperator.IsAnyOf), (rule.Key, rule.Operator));
+
         var request = Schema.Sanitize(state.ToRequest());
-        var result = Schema.ExecuteInMemory([new Item(1, "Alpha", "open", 10m)], request);
-        Assert.NotNull(result);
+        Assert.Equal(Schema.MaxSearchLength, request.Search!.Term.Length);
+        Assert.Equal(Schema.MaxListValues, Assert.IsType<FilterValue.List>(Assert.IsType<FilterRule>(Assert.Single(request.Filter.Children)).Value).Values.Count);
+        Assert.Equal(new DataListPaging.Offset(0, 50), request.Paging);
+
+        // A cursor that does not decode ends the walk with an empty page instead of an error.
+        Item[] rows = [new(1, "Alpha", "open", 10m)];
+        var bad = DataListStateQuery.FromQuery([new("c", "%%%invalid%%%")], Schema);
+        Assert.Single(Schema.ExecuteInMemory(rows, Schema.Sanitize((bad with { Cursor = null }).ToRequest(cursorPaging: true))).Items);
+        var page = Schema.ExecuteInMemory(rows, Schema.Sanitize(bad.ToRequest(cursorPaging: true)));
+        Assert.Empty(page.Items);
+        Assert.Null(page.NextCursor);
     }
 
     private static int MeasureDepth(DataListFilterNode node) => node switch
