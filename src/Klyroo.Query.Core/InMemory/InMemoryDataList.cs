@@ -92,7 +92,7 @@ public static class InMemoryDataList
         foreach (var (field, _) in sort)
         {
             if (!TextConvert.IsSupported(field.Accessor.UnderlyingType))
-                throw new InvalidOperationException($"The sort field '{field.Key}' ({field.Accessor.UnderlyingType.Name}) cannot be carried by a cursor.");
+                throw new InvalidOperationException(CursorPaging.NotCarried(field.Key, field.Accessor.UnderlyingType));
         }
 
         var keyType = schema.RowKeyAccessor!.UnderlyingType;

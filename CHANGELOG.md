@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Cursor paging on a sort field a cursor cannot carry throws an `InvalidOperationException` that names the key, the types a cursor holds and the ways out (offset paging, another sort field, or keeping the key out of the sorts a client may choose). The message for a `Guid` sort field on a database also suggests offset paging. `Sanitize` keeps such keys, since offset paging sorts by them; its documentation now says so.
 - The option text of a `TimeOnly` field keeps its seconds (`14:30:15`, and the fraction when there is one): it used the short time format, so two times in the same minute made one option that selected neither row.
 - The FAQ headings set only the identifiers in code, so a heading reads as a heading.
 

@@ -148,7 +148,9 @@ public abstract class DataListSchema
     /// less means <see cref="DefaultPageSize"/>), a negative skip becomes 0 and a facet limit is clamped to 1..1000. Hostile input is bounded: rules without
     /// a key and null nodes are dropped, a list keeps at most <see cref="MaxListValues"/> distinct non-null values, a request keeps at most
     /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep, and the search, the value of a <c>contains</c> rule and the
-    /// search of a facet are cut to <see cref="MaxSearchLength"/> characters. A time zone id the server does not know is cleared (UTC).
+    /// search of a facet are cut to <see cref="MaxSearchLength"/> characters. A time zone id the server does not know is cleared (UTC). A sort key that cursor
+    /// paging cannot carry is kept, because offset paging sorts by it: running the request with cursor paging throws an <see cref="InvalidOperationException"/>
+    /// that names the key.
     /// <see cref="DataListPaging.None"/> is kept as it is: a request without paging returns every matching row, so an endpoint that takes requests from
     /// clients calls <see cref="Sanitize(DataListRequest, DataListPagingPolicy)"/> with <see cref="DataListPagingPolicy.RequirePage"/> instead.
     /// </remarks>

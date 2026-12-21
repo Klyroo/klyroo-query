@@ -384,15 +384,21 @@ internal static class CursorPaging
     public static string Signature(IReadOnlyList<DataListSort> sort) =>
         string.Join('|', sort.Select(s => s.Descending ? "-" + s.Key : s.Key));
 
+    // Sanitize keeps such a key, because offset paging sorts by it: the message names the key and the ways out.
+    public static string NotCarried(string key, Type type) =>
+        $"The sort field '{key}' ({type.Name}) cannot be carried by a cursor, which holds text, numbers, dates, times, enums, booleans and GUIDs. "
+        + $"Page this request by offset, sort it by another field, or keep '{key}' out of the sorts a client may choose when the list pages by cursor.";
+
     public static void Validate<T>(List<DataListField<T>> sortFields, FieldAccessor key)
     {
         foreach (var field in sortFields)
         {
             var type = field.Accessor.UnderlyingType;
             if (!TextConvert.IsSupported(type))
-                throw new InvalidOperationException($"The sort field '{field.Key}' ({type.Name}) cannot be carried by a cursor.");
+                throw new InvalidOperationException(NotCarried(field.Key, type));
             if (type == typeof(Guid))
-                throw new InvalidOperationException($"The sort field '{field.Key}' is a Guid: databases order Guids in their own way, so a keyset cursor cannot be built on it. Sort by another field.");
+                throw new InvalidOperationException(
+                    $"The sort field '{field.Key}' is a Guid: databases order Guids in their own way, so a keyset cursor cannot be built on it. Page this request by offset or sort it by another field.");
         }
         if (!TextConvert.IsSupported(key.UnderlyingType))
             throw new InvalidOperationException($"The row key ({key.UnderlyingType.Name}) cannot be carried by a cursor.");
