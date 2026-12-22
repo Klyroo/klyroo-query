@@ -1,8 +1,9 @@
 using System.Text.Json;
 using Klyroo.Query;
 
-// What a NativeAOT image has to run: fields of an enum, a DateOnly and a TimeOnly, option, text and date filters, facets, cursor paging,
-// a state read back from the URL and a request serialized with the source-generated JSON context. Exits with 1 when a result is wrong,
+// What a NativeAOT image has to run: fields of an enum, a DateOnly and a TimeOnly, option, text and date filters, facets, cursor paging
+// both ways, offset paging without a count, a state read back from the URL, a request serialized with the source-generated JSON context
+// and the JSON Schema and OpenAPI description of the schema. Exits with 1 when a result is wrong,
 // so the published image checks itself.
 Item[] data =
 [
@@ -60,6 +61,26 @@ do
     cursor = page.NextCursor;
 } while (cursor is not null);
 Check("cursor walk by time and date", "3,2,4,1", string.Join(',', walked));
+
+var back = new List<int>();
+string? before = null;
+do
+{
+    var page = schema.ExecuteInMemory(data, new DataListRequest(
+        DataListPaging.Cursor.Backward(before, take: 3), [new DataListSort("opens", Descending: true), new DataListSort("due")], DataListFilterGroup.Empty));
+    back.InsertRange(0, page.Items.Select(i => i.Id));
+    before = page.PreviousCursor;
+} while (before is not null);
+Check("backward cursor walk", "3,2,4,1", string.Join(',', back));
+
+var uncounted = schema.ExecuteInMemory(data, new DataListRequest(
+    new DataListPaging.Offset(0, 3) { Count = false }, [new DataListSort("score")], DataListFilterGroup.Empty));
+Check("offset page without a count", "1,3,2 next=True total=", $"{string.Join(',', uncounted.Items.Select(i => i.Id))} next={uncounted.HasNextPage} total={uncounted.TotalCount}");
+
+var described = schema.ToJsonSchema();
+Check("JSON Schema of an enum field", "[\"Open\",\"Closed\",\"Pending\"]", described["properties"]!["status"]!["enum"]!.ToJsonString());
+var parameters = schema.ToOpenApiParameters();
+Check("OpenAPI parameters", true, parameters.ToJsonString().Contains("\"name\":\"f.name.startsWith\"", StringComparison.Ordinal));
 
 var state = new DataListState("a", [new FilterRule("status", FilterOperator.IsAnyOf, new FilterValue.List(["Closed"]))], [new DataListSort("due", Descending: true)], 2, 25, DataListLayout.Grid);
 var url = DataListStateQuery.ToQuery(state, schema);
