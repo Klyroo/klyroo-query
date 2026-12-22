@@ -94,7 +94,7 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 ### The same cursor returns an empty page
 
-**Symptom.** A page loaded with a stored cursor is empty and has no `NextCursor`.
+**Symptom.** A page loaded with a stored cursor (`After` or `Before`) is empty and has no `NextCursor` or `PreviousCursor`.
 
 **Cause.** A cursor that does not decode, or that was made for another sort, ends the walk. Restarting at the first page instead would make an infinite scroll loop on the same rows forever. A cursor encodes the sort it was made for, so it cannot be reused after the sort changes.
 

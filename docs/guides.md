@@ -163,7 +163,29 @@ do
 while (cursor is not null);
 ```
 
-The cursor encodes the sort and the last row's key and sort values, so it stays valid when rows are added or removed between pages. A cursor that does not decode, or that was made for another sort, ends the walk with an empty page and no next cursor, which stops an infinite scroll instead of looping on the first page. The cursor is opaque but not signed: it carries no permission, because filters and authorization are applied again on every request. Cursor paging needs `RowKey`, and it refuses a sort field or key that a cursor cannot carry.
+Pages go backward too, as `before` and `last` do in a GraphQL connection. `PreviousCursor` is the cursor of the first row of a page, and `DataListPaging.Cursor.Backward` loads the rows just before it, still in the order of the sort; `Backward(null, take)` is the last page of the list:
+
+```csharp
+// The last page, then the pages before it, back to the first one.
+var pages = new List<IReadOnlyList<Customer>>();
+string? before = null;
+do
+{
+    var request = new DataListRequest(
+        DataListPaging.Cursor.Backward(before, take: 2),
+        [new DataListSort("age")],
+        DataListFilterGroup.Empty);
+
+    DataListResult<Customer> page = schema.ExecuteInMemory(customers, request);
+    pages.Insert(0, page.Items);  // each page is in the order of the sort
+    before = page.PreviousCursor;
+}
+while (before is not null);
+```
+
+A cursor marks a row, so it works in both directions: `NextCursor` goes into `After` and `PreviousCursor` into `Before`. A forward page loaded after a cursor has a `PreviousCursor`, and a backward page loaded before a cursor has a `NextCursor`, so a pager can step both ways from any page. `HasNextPage` and `HasPreviousPage` say whether each cursor is set. With both `After` and `Before`, the page holds the last rows between the two.
+
+The cursor encodes the sort and the key and sort values of one row, so it stays valid when rows are added or removed between pages. A cursor that does not decode, or that was made for another sort, ends the walk with an empty page and no next cursor, which stops an infinite scroll instead of looping on the first page. The cursor is opaque but not signed: it carries no permission, because filters and authorization are applied again on every request. Cursor paging needs `RowKey`, and it refuses a sort field or key that a cursor cannot carry.
 
 ## Answer requests from an API endpoint
 
@@ -356,6 +378,7 @@ How it fits together:
 - `WantsTotal` is true for unpaged requests, for offset requests unless they set `Count = false`, and for a cursor request only when it set `Count`. `ToResult` of a counted offset request throws `InvalidOperationException` without the total.
 - `HasNextPage` and `HasPreviousPage` of the result tell a pager whether to enable "next" and "previous": from the total for a counted offset page, from the extra row otherwise.
 - A cursor request needs `Rows`, not `Page`. With cursor paging the query takes one row more than the page size; `ToResult` uses it to know that a next page exists and removes it. The overload that takes plain entities throws for a cursor request.
+- A backward cursor request (`Before`, or `Cursor.Backward`) is a keyset `WHERE` on the other side of the cursor and the reversed `ORDER BY`, so the database reads the rows closest to the cursor first; `ToResult` puts them back in the order of the sort and sets `PreviousCursor` and `NextCursor`.
 - `FacetQueries` returns one group-by query per requested facet. A facet counts the rows that match the search and the filters, leaving out its own filter unless it asks for `FacetMode.IncludeSelf`, and counts a row once per distinct value even when several elements of a collection carry it (which needs a `RowKey`). At most `MaxFacetBuckets` values are kept, the most counted first, and the result says `Truncated` when more existed.
 - Values travel as parameters, never as literals, and nothing is evaluated on the client: a query the provider cannot translate throws when it runs. `Apply` and `FacetQueries` refuse an in-memory `AsQueryable()` with an `InvalidOperationException`; use `ExecuteInMemory` for those.
 

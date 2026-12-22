@@ -76,7 +76,7 @@ Misconfiguration is the opposite case, and it throws `InvalidOperationException`
 
 ## Cursors
 
-Offset paging skips rows, so a row added between two page loads shifts the next page. Cursor paging is keyset paging: the cursor encodes the sort, the key of the last row and its sort values, and the next page is every row that sorts strictly after that tuple. The sort puts nulls last in both directions and ends with the row key, which makes the order total, so pages never repeat or skip a row. The cursor is opaque and not signed. It carries no permission, since every request is filtered and authorized again, and editing one only moves the position inside the caller's own result.
+Offset paging skips rows, so a row added between two page loads shifts the next page. Cursor paging is keyset paging: the cursor encodes the sort, the key of a row and its sort values, and the next page is every row that sorts strictly after that tuple. Paging backward (`Before`) takes the rows that sort strictly before it, reads them in the reversed order so the closest come first, and returns them in the order of the sort. The sort puts nulls last in both directions and ends with the row key, which makes the order total, so pages never repeat or skip a row. The cursor is opaque and not signed. It carries no permission, since every request is filtered and authorized again, and editing one only moves the position inside the caller's own result.
 
 ## `QueryState`: the URL as the source of truth
 
