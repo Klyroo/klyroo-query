@@ -23,6 +23,7 @@ The samples that run a request use two names from the first guide: `schema`, the
 - [Run a request in memory](#run-a-request-in-memory)
 - [Answer requests from an API endpoint](#answer-requests-from-an-api-endpoint)
 - [Run a request on EF Core](#run-a-request-on-ef-core)
+- [Page without counting the rows](#page-without-counting-the-rows)
 - [Read and write the list state as a URL](#read-and-write-the-list-state-as-a-url)
 - [Bind several query keys to one record](#bind-several-query-keys-to-one-record)
 - [Link to a state in static server rendering](#link-to-a-state-in-static-server-rendering)
@@ -352,7 +353,8 @@ public static async Task<DataListResult<OrderRow>> QueryOrdersAsync(
 How it fits together:
 
 - `Apply` returns a `DataListQuery<T>`. `Matching` is the filtered query without order or paging, for the count. `Page` is the sorted and paged query. `Rows` is the same page with each row's sort values and key computed by the database, which a cursor is made from.
-- `WantsTotal` is true for offset and unpaged requests, and for a cursor request only when it set `Count`. `ToResult` of an offset request throws `InvalidOperationException` without the total.
+- `WantsTotal` is true for unpaged requests, for offset requests unless they set `Count = false`, and for a cursor request only when it set `Count`. `ToResult` of a counted offset request throws `InvalidOperationException` without the total.
+- `HasNextPage` and `HasPreviousPage` of the result tell a pager whether to enable "next" and "previous": from the total for a counted offset page, from the extra row otherwise.
 - A cursor request needs `Rows`, not `Page`. With cursor paging the query takes one row more than the page size; `ToResult` uses it to know that a next page exists and removes it. The overload that takes plain entities throws for a cursor request.
 - `FacetQueries` returns one group-by query per requested facet. A facet counts the rows that match the search and the filters, leaving out its own filter unless it asks for `FacetMode.IncludeSelf`, and counts a row once per distinct value even when several elements of a collection carry it (which needs a `RowKey`). At most `MaxFacetBuckets` values are kept, the most counted first, and the result says `Truncated` when more existed.
 - Values travel as parameters, never as literals, and nothing is evaluated on the client: a query the provider cannot translate throws when it runs. `Apply` and `FacetQueries` refuse an in-memory `AsQueryable()` with an `InvalidOperationException`; use `ExecuteInMemory` for those.
@@ -382,6 +384,31 @@ public sealed class UtcTicksConverter() : ValueConverter<DateTimeOffset, long>(
 ```
 
 Other providers: check the types of your fields against what the provider can compare.
+
+## Page without counting the rows
+
+Goal: page a list with "previous" and "next" and no count query.
+
+Counting the matching rows is a second query, and on a large table with a selective filter it can cost as much as the page itself. A list that shows "previous" and "next" without "page 3 of 120" can skip it. With the `OrderSchema` and the `rows` query of [Run a request on EF Core](#run-a-request-on-ef-core):
+
+```csharp
+DataListSchema<OrderRow> schema = OrderSchema.Value;
+
+// No COUNT query: the page query reads 26 rows, and the 26th only says that a next page exists.
+var request = new DataListRequest(
+    new DataListPaging.Offset(Skip: 50, Take: 25) { Count = false },
+    [new DataListSort("placedAt", Descending: true)],
+    DataListFilterGroup.Empty);
+
+DataListQuery<OrderRow> query = schema.Apply(rows, request);   // query.WantsTotal is false
+List<OrderRow> page = await EfAsyncQueryExecutor.ToListAsync(query.Page, cancellationToken);
+DataListResult<OrderRow> result = schema.ToResult(request, page);
+
+// result.TotalCount is null, result.Items holds 25 rows at most,
+// result.HasNextPage and result.HasPreviousPage drive the pager.
+```
+
+The code of `QueryOrdersAsync` in [Run a request on EF Core](#run-a-request-on-ef-core) needs no change: it counts only when `WantsTotal` is true. `ExecuteInMemory` leaves `TotalCount` out the same way and sets the same flags, and the JSON form of the paging is `{ "type": "offset", "skip": 50, "take": 25, "count": false }`; a request without `count` is counted, as before.
 
 ## Read and write the list state as a URL
 

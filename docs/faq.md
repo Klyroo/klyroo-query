@@ -74,7 +74,7 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 **Cause.** An offset result has a total, and `ToResult` does not run queries: you count `DataListQuery.Matching` and pass the count.
 
-**Fix.** Count `query.Matching` (when `query.WantsTotal`, which is always true for offset and unpaged requests) and pass it as `totalCount`.
+**Fix.** Count `query.Matching` (when `query.WantsTotal`, which is true for unpaged requests and for offset requests unless they set `Count = false`) and pass it as `totalCount`. A list that needs no page count can page with `new DataListPaging.Offset(skip, take) { Count = false }`: no count runs and the result says `HasNextPage` instead.
 
 ### A cursor is made from the sort values of the last row
 

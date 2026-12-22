@@ -23,8 +23,9 @@ public sealed class DataListQuery<T>
     public IQueryable<T> Matching { get; }
 
     /// <summary>
-    /// The page: <see cref="Matching"/> sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging it holds one
-    /// row more than the page size, which <see cref="QueryableDataList"/>.ToResult uses to know that a next page exists and removes.
+    /// The page: <see cref="Matching"/> sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging, and with offset paging
+    /// without a count (<see cref="DataListPaging.Offset.Count"/> <see langword="false"/>), it holds one row more than the page size, which
+    /// <see cref="QueryableDataList"/>.ToResult uses to know that a next page exists and removes.
     /// </summary>
     public IQueryable<T> Page { get; }
 
@@ -35,7 +36,7 @@ public sealed class DataListQuery<T>
     /// </summary>
     public IQueryable<DataListRow<T>> Rows { get; }
 
-    /// <summary>Whether the result carries a total: always for offset and no paging, for a cursor only when the request asked (<c>Count</c>). Count <see cref="Matching"/> only then.</summary>
+    /// <summary>Whether the result carries a total: always without paging, for offset and cursor paging when the request asked (<c>Count</c>, which offset paging sets by default). Count <see cref="Matching"/> only then: otherwise no <c>COUNT</c> query needs to run.</summary>
     public bool WantsTotal { get; }
 
     /// <summary>Splits the query into its two parts: <c>var (matching, page) = schema.Apply(...)</c>.</summary>
@@ -164,8 +165,9 @@ public static class QueryableDataList
             {
                 var page = Order(schema, matching, sortFields);
                 page = Skip(page, offset.Skip);
-                page = Take(page, offset.Take);
-                return new DataListQuery<T>(matching, page, ToRows(schema, page, sortFields), wantsTotal: true);
+                // without a count, one row more tells whether a next page exists
+                page = Take(page, offset.Count ? offset.Take : offset.Take + 1);
+                return new DataListQuery<T>(matching, page, ToRows(schema, page, sortFields), wantsTotal: offset.Count);
             }
             case DataListPaging.Cursor cursor:
                 return ApplyCursor(schema, matching, sortFields, cursor);
@@ -209,9 +211,10 @@ public static class QueryableDataList
 
     /// <summary>
     /// The <see cref="DataListResult{T}"/> of an offset or unpaged request from what the caller loaded: the rows of <see cref="DataListQuery{T}.Page"/>, the count of
-    /// <see cref="DataListQuery{T}.Matching"/> and the facets (<see cref="DataListFacetQuery{T}.ToResult"/>).
+    /// <see cref="DataListQuery{T}.Matching"/> and the facets (<see cref="DataListFacetQuery{T}.ToResult"/>). Without a count
+    /// (<see cref="DataListPaging.Offset.Count"/> <see langword="false"/>) the extra row of the page is removed and sets <see cref="DataListResult{T}.HasNextPage"/>.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The request pages by cursor: load <see cref="DataListQuery{T}.Rows"/> and use the overload that takes them, because the cursor needs the sort values the database computed.</exception>
+    /// <exception cref="InvalidOperationException">The request pages by cursor: load <see cref="DataListQuery{T}.Rows"/> and use the overload that takes them, because the cursor needs the sort values the database computed. Or it pages by offset with a count and <paramref name="totalCount"/> is <see langword="null"/>.</exception>
     public static DataListResult<T> ToResult<T>(
         this DataListSchema<T> schema,
         DataListRequest request,
@@ -228,8 +231,7 @@ public static class QueryableDataList
         {
             DataListPaging.Cursor => throw new InvalidOperationException(
                 "A cursor is made from the sort values of the last row, which the database computes: load DataListQuery.Rows and pass those rows to ToResult."),
-            DataListPaging.Offset when totalCount is null => throw MissingTotal(),
-            DataListPaging.Offset => new DataListResult<T>(pageRows, totalCount, null, facets),
+            DataListPaging.Offset offset => OffsetResult(pageRows, offset, totalCount, facets),
             _ => new DataListResult<T>(pageRows, totalCount ?? pageRows.Count, null, facets),
         };
     }
@@ -258,9 +260,8 @@ public static class QueryableDataList
         if (clean.Paging is not DataListPaging.Cursor cursor)
         {
             var items = rows.Select(r => r.Item).ToList();
-            if (clean.Paging is DataListPaging.Offset && totalCount is null) throw MissingTotal();
-            return clean.Paging is DataListPaging.Offset
-                ? new DataListResult<T>(items, totalCount, null, facets)
+            return clean.Paging is DataListPaging.Offset offset
+                ? OffsetResult(items, offset, totalCount, facets)
                 : new DataListResult<T>(items, totalCount ?? items.Count, null, facets);
         }
 
@@ -279,7 +280,19 @@ public static class QueryableDataList
     // ---- internals
 
     private static InvalidOperationException MissingTotal() =>
-        new("An offset result carries the total count: count DataListQuery.Matching (DataListQuery.WantsTotal is true) and pass it as totalCount.");
+        new("An offset result carries the total count: count DataListQuery.Matching (DataListQuery.WantsTotal is true) and pass it as totalCount, or page with Offset { Count = false } to skip the count.");
+
+    private static DataListResult<T> OffsetResult<T>(IReadOnlyList<T> rows, DataListPaging.Offset offset, int? totalCount, IReadOnlyList<DataListFacetResult>? facets)
+    {
+        if (offset.Count)
+        {
+            if (totalCount is null) throw MissingTotal();
+            return new DataListResult<T>(rows, totalCount, null, facets) { HasNextPage = (long)offset.Skip + rows.Count < totalCount, HasPreviousPage = offset.Skip > 0 };
+        }
+        // the page query read one row more than the page: it exists when a next page does
+        var more = rows.Count > offset.Take;
+        return new DataListResult<T>(more ? [.. rows.Take(offset.Take)] : rows, totalCount, null, facets) { HasNextPage = more, HasPreviousPage = offset.Skip > 0 };
+    }
 
     private static void RejectInMemory<T>(IQueryable<T> source)
     {

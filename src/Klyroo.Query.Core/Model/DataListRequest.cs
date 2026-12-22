@@ -16,6 +16,14 @@ public closed record DataListPaging
     /// <param name="Take">Page size.</param>
     public sealed record Offset(int Skip, int Take) : DataListPaging
     {
+        /// <summary>
+        /// Whether the result carries <see cref="DataListResult{T}.TotalCount"/> (<see langword="true"/>, the default). <see langword="false"/> skips the count:
+        /// no <c>COUNT</c> query runs on a database (<see cref="DataListQuery{T}.WantsTotal"/> is <see langword="false"/>), the page query reads one row more than
+        /// <see cref="Take"/>, and <see cref="DataListResult{T}.HasNextPage"/> says whether that row exists. For a list that shows "next" and "previous" without a
+        /// page count, over a table where counting costs as much as reading: <c>new DataListPaging.Offset(0, 25) { Count = false }</c>.
+        /// </summary>
+        public bool Count { get; init; } = true;
+
         /// <summary>The 1-based page number: <c>Skip / Take + 1</c>.</summary>
         [JsonIgnore]
         public int Number => Take > 0 ? Skip / Take + 1 : 1;

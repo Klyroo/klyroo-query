@@ -53,14 +53,32 @@ public sealed record DataListResult<T>(
     string? NextCursor = null,
     IReadOnlyList<DataListFacetResult>? Facets = null)
 {
+    private readonly bool _hasNextPage;
+
+    /// <summary>
+    /// Whether rows follow this page. Offset paging: rows exist after <c>Skip + Items.Count</c> (from the total, or from the extra row read when the request
+    /// set <see cref="DataListPaging.Offset.Count"/> to <see langword="false"/>). Cursor paging: <see cref="NextCursor"/> is set, which this property always
+    /// reports. <see langword="false"/> without paging.
+    /// </summary>
+    public bool HasNextPage
+    {
+        get => _hasNextPage || NextCursor is not null;
+        init => _hasNextPage = value;
+    }
+
+    /// <summary>Whether rows come before this page. Offset paging: <see cref="DataListPaging.Offset.Skip"/> is above 0. <see langword="false"/> without paging.</summary>
+    public bool HasPreviousPage { get; init; }
+
     /// <summary>Value equality: the items are compared one by one with their own equality, like the other lists of the model.</summary>
     public bool Equals(DataListResult<T>? other) =>
         other is not null && TotalCount == other.TotalCount && NextCursor == other.NextCursor
+        && HasNextPage == other.HasNextPage && HasPreviousPage == other.HasPreviousPage
         && SequenceEquality.Equal(Items, other.Items)
         && (Facets is null ? other.Facets is null : other.Facets is not null && SequenceEquality.Equal(Facets, other.Facets));
 
     /// <inheritdoc />
-    public override int GetHashCode() => HashCode.Combine(TotalCount, NextCursor, SequenceEquality.Hash(Items), Facets is null ? 0 : SequenceEquality.Hash(Facets));
+    public override int GetHashCode() =>
+        HashCode.Combine(TotalCount, NextCursor, HasNextPage, HasPreviousPage, SequenceEquality.Hash(Items), Facets is null ? 0 : SequenceEquality.Hash(Facets));
 }
 
 /// <summary>Loads a page of rows for a request. The same shape for an in-memory list, an EF query or an HTTP call.</summary>

@@ -159,7 +159,7 @@ public abstract class DataListSchema
         ArgumentNullException.ThrowIfNull(request);
         DataListPaging paging = request.Paging switch
         {
-            DataListPaging.Offset o => new DataListPaging.Offset(Math.Max(0, o.Skip), ClampTake(o.Take)),
+            DataListPaging.Offset o => o with { Skip = Math.Max(0, o.Skip), Take = ClampTake(o.Take) },
             DataListPaging.Cursor c => c with { Take = ClampTake(c.Take) },
             DataListPaging.None none => none,
         };

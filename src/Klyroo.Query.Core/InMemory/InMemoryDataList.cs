@@ -42,7 +42,12 @@ public static class InMemoryDataList
             {
                 var ordered = Order(schema, matching, sortFields, rowKeyTieBreak: schema.HasRowKey);
                 var page = ordered.Skip(offset.Skip).Take(offset.Take).ToList();
-                return new DataListResult<T>(page, matching.Count, null, facets);
+                // without Count the total stays out of the result, as on a database, where it is never computed; the flags are the same either way
+                return new DataListResult<T>(page, offset.Count ? matching.Count : null, null, facets)
+                {
+                    HasNextPage = (long)offset.Skip + page.Count < matching.Count,
+                    HasPreviousPage = offset.Skip > 0,
+                };
             }
             case DataListPaging.Cursor cursor:
                 return ExecuteCursor(schema, matching, sortFields, cursor, facets);
