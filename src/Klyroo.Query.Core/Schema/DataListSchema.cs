@@ -210,6 +210,15 @@ public abstract class DataListSchema
 
     internal const int MaxFacetLimit = 1000;
 
+    /// <summary>The row type, for the title of an exported description.</summary>
+    internal abstract Type RowType { get; }
+
+    /// <summary>Whether the schema has a row key (cursor paging needs one).</summary>
+    internal abstract bool HasKey { get; }
+
+    /// <summary>The registered fields as <see cref="DataListSchemaExport"/> describes them: key, sortable, filter, value type, nullable value type, collection.</summary>
+    internal abstract IEnumerable<ExportedField> ExportFields { get; }
+
     internal bool IsFacetKey(string key) => _facetKeys.Contains(key);
 
     internal bool IsSortKey(string key) => _sortKeys.Contains(key);
@@ -276,6 +285,9 @@ public abstract class DataListSchema
     }
 }
 
+/// <summary>A registered field as <see cref="DataListSchemaExport"/> describes it.</summary>
+internal sealed record ExportedField(string Key, bool Sortable, DataListFilter? Filter, Type ValueType, bool Nullable, bool IsCollection);
+
 /// <summary>The schema of a row type <typeparamref name="T"/>: a <see cref="DataListSchema"/> that can also read a row's key and label and run requests in memory.</summary>
 /// <typeparam name="T">The row type.</typeparam>
 public sealed class DataListSchema<T> : DataListSchema
@@ -338,6 +350,13 @@ public sealed class DataListSchema<T> : DataListSchema
     internal int CompareRowKeys(T a, T b) => RowKeyComparer.Instance.Compare(RowKeyValue(a), RowKeyValue(b));
 
     internal IReadOnlyList<DataListField<T>> Fields { get; }
+
+    internal override Type RowType => typeof(T);
+
+    internal override bool HasKey => HasRowKey;
+
+    internal override IEnumerable<ExportedField> ExportFields =>
+        Fields.Select(f => new ExportedField(f.Key, f.Sortable, f.Filter, f.Accessor.UnderlyingType, global::System.Nullable.GetUnderlyingType(f.Accessor.Type) is not null, f.IsCollection));
 
     private IReadOnlyList<DataListFieldInfo>? _fieldInfos;
 

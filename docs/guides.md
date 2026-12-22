@@ -22,6 +22,7 @@ The samples that run a request use two names from the first guide: `schema`, the
 - [Describe a row type with a schema](#describe-a-row-type-with-a-schema)
 - [Run a request in memory](#run-a-request-in-memory)
 - [Answer requests from an API endpoint](#answer-requests-from-an-api-endpoint)
+- [Describe the query parameters in OpenAPI](#describe-the-query-parameters-in-openapi)
 - [Run a request on EF Core](#run-a-request-on-ef-core)
 - [Page without counting the rows](#page-without-counting-the-rows)
 - [Read and write the list state as a URL](#read-and-write-the-list-state-as-a-url)
@@ -267,6 +268,70 @@ Four points matter here:
 - Pass `DataListPagingPolicy.RequirePage` in an endpoint that faces clients. A client that leaves `paging` out of the JSON sends `DataListPaging.None`, which returns every row, and over a database loads the whole table; with the policy it gets the first page of `DefaultPageSize` rows. `Sanitize(request)` alone keeps `None`, because server code uses it to read every row (a total, an export).
 - Authorization is yours. Restrict the rows before the request is applied, as the endpoint does with `visible`. A request can only narrow what you pass in.
 - The GET endpoint shows that the URL written by the components is also a valid API URL: the same `DataListStateQuery.FromQuery` reads it. The `timeZone` argument is the zone in which a date without an offset is read; see [Filter dates in the user's time zone](#filter-dates-in-the-users-time-zone).
+
+## Describe the query parameters in OpenAPI
+
+Goal: publish the fields a client may sort and filter on, their types and operators, in an OpenAPI document or a JSON Schema.
+
+`DataListSchemaExport` describes a schema as plain `System.Text.Json.Nodes` trees, with no OpenAPI library behind it:
+
+- `schema.ToJsonSchema()` is a JSON Schema (draft 2020-12) with one property per sortable or filterable field: its JSON type (an enum as its names, a `DateOnly` as `format: date`, a collection as an array, an `int?` as `["integer", "null"]`), `x-klyroo-sortable`, and `x-klyroo-filter` with the kind, the allowed operators and the default operator. The root adds `x-klyroo-search`, `x-klyroo-defaultSort` and `x-klyroo-queryFilters` when they apply.
+- `schema.ToOpenApiParameters(prefix)` is the list of OpenAPI 3 parameter objects of the URL keys that `DataListStateQuery.FromQuery` reads: `q`, `p`, `ps`, `s` (with a pattern of the sortable keys), `c`, and one parameter per filter and allowed operator (`f.status`, `f.status.isNot`, `f.name.startsWith`). Each description says what the value means and how it is written; a filter parameter also carries `x-klyroo-filter` and the JSON Schema of the field value as `x-klyroo-valueSchema`.
+
+```csharp
+using System.Text.Json.Nodes;
+using Klyroo.Query;
+
+JsonObject fields = CustomerSchema.Value.ToJsonSchema();
+// {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Customer","type":"object","properties":{
+//   "name":{"type":"string","x-klyroo-sortable":true},
+//   "age":{"type":"integer","format":"int32","x-klyroo-sortable":true,"x-klyroo-filter":{"kind":"number","operators":["is","isNot","gt","gte","lt","lte","between"],"defaultOperator":"is"}},
+//   ...
+app.MapGet("/api/customers/schema", () => Results.Text(fields.ToJsonString(), "application/schema+json"));
+```
+
+With `Microsoft.AspNetCore.OpenApi`, an operation transformer adds the parameters to every endpoint that carries a schema as metadata. Microsoft.OpenApi reads each parameter object as it is, vendor extensions included:
+
+```csharp
+using Klyroo.Query;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.OpenApi;
+using Microsoft.OpenApi.Reader;
+
+builder.Services.AddOpenApi(options => options.AddOperationTransformer<DataListQueryParameters>());
+
+// The GET endpoint of "Answer requests from an API endpoint", documented with the keys it reads.
+app.MapGet("/api/customers", (HttpContext http, string? timeZone) => { /* ... */ })
+    .WithMetadata(CustomerSchema.Value);
+
+// Documents the URL keys of a data list on every endpoint that carries its schema as metadata.
+public sealed class DataListQueryParameters : IOpenApiOperationTransformer
+{
+    public Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
+    {
+        if (context.Description.ActionDescriptor.EndpointMetadata.OfType<DataListSchema>().FirstOrDefault() is not { } schema)
+            return Task.CompletedTask;
+
+        operation.Parameters ??= [];
+        var document = new OpenApiDocument();
+        foreach (var node in schema.ToOpenApiParameters())
+        {
+            // Each node is an OpenAPI parameter object: let Microsoft.OpenApi read it, vendor extensions included.
+            var parameter = OpenApiModelFactory.Parse<OpenApiParameter>(node!.ToJsonString(), OpenApiSpecVersion.OpenApi3_1, document, out _, "json");
+            if (parameter is not null) operation.Parameters.Add(parameter);
+        }
+        return Task.CompletedTask;
+    }
+}
+```
+
+This transformer was compiled and run with `Microsoft.AspNetCore.OpenApi` 11.0.1, which brings Microsoft.OpenApi 3.11. `Microsoft.AspNetCore.OpenApi` 10.0.16 brings Microsoft.OpenApi 2.13, which has the same types and `Parse` method in the same namespaces; that combination was not run. `Klyroo.Query.Core` itself depends on neither.
+
+What the descriptions do not say:
+
+- The schema of a filter parameter is a string, not the type of the field, because the URL form adds tokens to a value (`,~` also matches empty rows, `10..20` is a range, a comma separates options). The type of the field is in `x-klyroo-valueSchema`, and the description gives the form.
+- Only an `int?` or another `Nullable<T>` is marked as nullable: the nullability of a `string` or of a navigation is not visible in an expression.
+- The descriptions are snapshots: build them at startup, not per request.
 
 ## Run a request on EF Core
 
