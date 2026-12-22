@@ -61,7 +61,7 @@ public static class DataListSchemaExport
     /// <summary>
     /// The OpenAPI 3 parameter objects (<c>in: query</c>, none required) of the URL keys that <see cref="DataListStateQuery.FromQuery(IEnumerable{KeyValuePair{string, string?}}, DataListSchema, string?)"/>
     /// reads for this schema, for a GET endpoint that takes a list state from its query string: <c>q</c> (when the schema has a search), <c>p</c>, <c>ps</c>,
-    /// <c>s</c> (when fields are sortable, with a pattern of the sortable keys), <c>c</c> (when the schema has a row key), and one parameter per filter and
+    /// <c>s</c> (when fields are sortable, with a pattern of the sortable keys), <c>c</c> and <c>cb</c> (when the schema has a row key), and one parameter per filter and
     /// allowed operator, named as <see cref="DataListStateQuery.FilterParameterName"/> names it (<c>f.status</c> for the default operator, <c>f.status.isNot</c>
     /// for another). Each description says what the value means and how it is written. A filter parameter also carries <c>x-klyroo-filter</c> (<c>key</c>,
     /// <c>kind</c>, <c>operator</c>) and the JSON Schema of the field value as <c>x-klyroo-valueSchema</c>; its own <c>schema</c> is a string, because the
@@ -109,6 +109,8 @@ public static class DataListSchemaExport
         if (schema.HasKey)
         {
             Add("c", "The opaque cursor of cursor paging: the next cursor of the previous page. A cursor that does not decode, or was made for another sort, gives an empty page.",
+                new JsonObject { ["type"] = "string", ["maxLength"] = 4096 });
+            Add("cb", "Paging backward: the opaque cursor of the row the page ends before (the previous cursor of the page that was shown). The page holds the rows just before it, in the order of the sort.",
                 new JsonObject { ["type"] = "string", ["maxLength"] = 4096 });
         }
 

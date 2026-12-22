@@ -276,7 +276,7 @@ Goal: publish the fields a client may sort and filter on, their types and operat
 `DataListSchemaExport` describes a schema as plain `System.Text.Json.Nodes` trees, with no OpenAPI library behind it:
 
 - `schema.ToJsonSchema()` is a JSON Schema (draft 2020-12) with one property per sortable or filterable field: its JSON type (an enum as its names, a `DateOnly` as `format: date`, a collection as an array, an `int?` as `["integer", "null"]`), `x-klyroo-sortable`, and `x-klyroo-filter` with the kind, the allowed operators and the default operator. The root adds `x-klyroo-search`, `x-klyroo-defaultSort` and `x-klyroo-queryFilters` when they apply.
-- `schema.ToOpenApiParameters(prefix)` is the list of OpenAPI 3 parameter objects of the URL keys that `DataListStateQuery.FromQuery` reads: `q`, `p`, `ps`, `s` (with a pattern of the sortable keys), `c`, and one parameter per filter and allowed operator (`f.status`, `f.status.isNot`, `f.name.startsWith`). Each description says what the value means and how it is written; a filter parameter also carries `x-klyroo-filter` and the JSON Schema of the field value as `x-klyroo-valueSchema`.
+- `schema.ToOpenApiParameters(prefix)` is the list of OpenAPI 3 parameter objects of the URL keys that `DataListStateQuery.FromQuery` reads: `q`, `p`, `ps`, `s` (with a pattern of the sortable keys), `c`, `cb`, and one parameter per filter and allowed operator (`f.status`, `f.status.isNot`, `f.name.startsWith`). Each description says what the value means and how it is written; a filter parameter also carries `x-klyroo-filter` and the JSON Schema of the field value as `x-klyroo-valueSchema`.
 
 ```csharp
 using System.Text.Json.Nodes;
@@ -540,6 +540,7 @@ The keys, under an optional prefix joined with a dot:
 | `f.<key>` | A filter rule with the default operator of its kind |
 | `f.<key>.<operator>` | A filter rule with another operator: `contains`, `is`, `isAnyOf`, `isNot`, `gt`, `gte`, `lt`, `lte`, `between`, `before`, `after`, `isEmpty`, `isNotEmpty`, `startsWith`, `endsWith` (matched ignoring case: `f.name.startswith=Ali`) |
 | `c` | The cursor, in cursor mode |
+| `cb` | Paging backward in cursor mode: the cursor of the row the page ends before (`DataListState.Before`) |
 | `l` | The layout, `table` or `grid` |
 
 A value is a comma-separated list. A comma, `~` or `%` inside a value is written `%2C`, `%7E` or `%25`, a lone `~` means "include empty rows", and a range is `from..to` with either side optional. Numbers use the invariant culture and dates are ISO 8601.

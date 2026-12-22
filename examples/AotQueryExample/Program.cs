@@ -87,6 +87,11 @@ var url = DataListStateQuery.ToQuery(state, schema);
 var read = DataListStateQuery.FromQuery(url.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)), schema);
 Check("state through the URL", true, read == state);
 
+var backState = state with { Before = "cursor", Page = 1 };
+var backRead = DataListStateQuery.FromQuery(DataListStateQuery.ToQuery(backState, schema).Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)), schema);
+Check("backward state through the URL", true, backRead == backState);
+Check("backward state through JSON", true, JsonSerializer.Deserialize(JsonSerializer.Serialize(backState, DataListJsonContext.Default.DataListState), DataListJsonContext.Default.DataListState) == backState);
+
 var request = state.ToRequest(facets: [new DataListFacetRequest("status")]);
 var json = JsonSerializer.Serialize(request, DataListJsonContext.Default.DataListRequest);
 Check("request through JSON", true, JsonSerializer.Deserialize(json, DataListJsonContext.Default.DataListRequest) == request);
