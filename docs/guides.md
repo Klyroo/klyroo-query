@@ -73,6 +73,9 @@ Filters are definitions, not just switches. They carry the operators a rule may 
 // Only some operators, plus the "is empty" pair that any kind may add.
 var email = DataListFilter.Text().WithOperators(FilterOperator.Contains, FilterOperator.IsEmpty, FilterOperator.IsNotEmpty);
 
+// startsWith and endsWith are opt-in for text filters: name them to allow them.
+var reference = DataListFilter.Text().WithOperators(FilterOperator.StartsWith, FilterOperator.EndsWith, FilterOperator.Is);
+
 // A default rule: effective without a URL override, left out of the URL, not counted as an active filter.
 var status = DataListFilter.Option()
     .WithDefault(new FilterValue.List(["Active"]), FilterOperator.IsAnyOf)
@@ -89,6 +92,8 @@ var created = DataListFilter.Date(DateGranularity.Hour).WithMaxRangeDays(31);
 // A filter whose last value a list remembers between visits.
 var region = DataListFilter.Option().WithPersist();
 ```
+
+`startsWith` and `endsWith` match the start or the end of the text. In memory they ignore case and accents, like `contains`. On a database the applier emits `string.StartsWith` and `string.EndsWith` with the value as a parameter, which EF Core translates to `LIKE @p ESCAPE '\'` with the `%`, `_` and `\` of the value escaped, so `startsWith` can use an index on the column (`f.reference.startsWith=INV-2026` finds `INV-2026-0042`). A text filter allows them only when `WithOperators` names them: a list component written before them, such as an operator picker, never offers them unasked.
 
 The executors read the operators, the default and the value shape. The rest (labels, options, number display, `WithFacets`, `WithOptionLimit`, `WithRemoteOptions`, `WithPersist`) are hints for an editor or a list, such as those of Klyroo.Table; the executors ignore them. `KlyDataList` stores the value of a `WithPersist` filter in the browser's `localStorage`, in the URL form of `DataListStateQuery`, and restores it when the address has no value for that filter. `WithFacets` is the exception in practice: it asks the list to request counts, and the counts come from the facets of a request.
 
@@ -235,7 +240,7 @@ The POST endpoint reads the request from the body. A client sends this JSON; pol
 
 Four points matter here:
 
-- Call `Sanitize` on every request you receive. It clamps the page size to `MaxPageSize`, drops unknown keys, unknown or repeated sort keys, operators the filter does not allow and values of the wrong shape, bounds the number of rules, list values and nested groups, and cuts the search and the text of a `contains` rule to `MaxSearchLength` characters. `ExecuteInMemory` and `Apply` call it too, but your own code reads the request before them (for the query-only filter above).
+- Call `Sanitize` on every request you receive. It clamps the page size to `MaxPageSize`, drops unknown keys, unknown or repeated sort keys, operators the filter does not allow and values of the wrong shape, bounds the number of rules, list values and nested groups, and cuts the search and the text of a `contains`, `startsWith` or `endsWith` rule to `MaxSearchLength` characters (an `endsWith` text keeps its end, so the rule still matches every row the whole text matched). `ExecuteInMemory` and `Apply` call it too, but your own code reads the request before them (for the query-only filter above).
 - Pass `DataListPagingPolicy.RequirePage` in an endpoint that faces clients. A client that leaves `paging` out of the JSON sends `DataListPaging.None`, which returns every row, and over a database loads the whole table; with the policy it gets the first page of `DefaultPageSize` rows. `Sanitize(request)` alone keeps `None`, because server code uses it to read every row (a total, an export).
 - Authorization is yours. Restrict the rows before the request is applied, as the endpoint does with `visible`. A request can only narrow what you pass in.
 - The GET endpoint shows that the URL written by the components is also a valid API URL: the same `DataListStateQuery.FromQuery` reads it. The `timeZone` argument is the zone in which a date without an offset is read; see [Filter dates in the user's time zone](#filter-dates-in-the-users-time-zone).
@@ -354,7 +359,7 @@ How it fits together:
 
 The results equal those of `ExecuteInMemory` over the same rows (the tests of this repository check every operator and the facets on SQLite), except where the database decides:
 
-- Text case and accents follow the database. The expressions contain no `ToLower`, so `is`, `isNot`, option lists, the sort and facet values follow the collation of the column, and `contains` and the search follow whatever your provider translates `Contains` to. On EF Core 10.0.15 with SQLite `Contains` is case sensitive: a search for `ALICE` finds nothing where the in-memory executor finds `Alice`. Check your provider.
+- Text case and accents follow the database. The expressions contain no `ToLower`, so `is`, `isNot`, option lists, the sort and facet values follow the collation of the column, and `contains`, `startsWith`, `endsWith` and the search follow whatever your provider translates `Contains`, `StartsWith` and `EndsWith` to. On EF Core 10 and 11 with SQLite `Contains` is an `instr()` and case sensitive: a search for `ALICE` finds nothing where the in-memory executor finds `Alice`. `StartsWith` and `EndsWith` are a `LIKE`, which SQLite compares ignoring the case of ASCII letters only (`gra` finds `Grace`, `élo` does not find `Élodie`). Check your provider.
 - Text sorts in the database order, not the natural order of memory.
 - Cursor paging refuses a `Guid` sort field or row key, because databases order Guids in their own way.
 - Sorting a nullable or reference-typed column puts a `CASE WHEN x IS NULL THEN 1 ELSE 0 END` flag before the value, to keep nulls last in both directions. An expression like that is not an index column, so a provider may not use an index on that column to serve the `ORDER BY`. Sorting by a non-nullable value-type member of the row (an `int`, a `decimal`) adds no flag.
@@ -418,7 +423,7 @@ The keys, under an optional prefix joined with a dot:
 | `ps` | The page size, from 1 to the schema's maximum |
 | `s` | The sort, `name\|-age`; a leading `-` is descending. Present and empty means no sort |
 | `f.<key>` | A filter rule with the default operator of its kind |
-| `f.<key>.<operator>` | A filter rule with another operator: `contains`, `is`, `isAnyOf`, `isNot`, `gt`, `gte`, `lt`, `lte`, `between`, `before`, `after`, `isEmpty`, `isNotEmpty` |
+| `f.<key>.<operator>` | A filter rule with another operator: `contains`, `is`, `isAnyOf`, `isNot`, `gt`, `gte`, `lt`, `lte`, `between`, `before`, `after`, `isEmpty`, `isNotEmpty`, `startsWith`, `endsWith` (matched ignoring case: `f.name.startswith=Ali`) |
 | `c` | The cursor, in cursor mode |
 | `l` | The layout, `table` or `grid` |
 

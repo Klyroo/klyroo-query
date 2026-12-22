@@ -112,7 +112,7 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 **Symptom.** Searching `ALICE` finds `Alice` with `ExecuteInMemory` but not through `Apply` on SQLite.
 
-**Cause.** In memory, `contains` and the search ignore case and accents. On a database the applier emits a plain `Contains` and the database decides: the collation of the column, and what the provider translates `Contains` to. On EF Core 10.0.15 with SQLite it is case sensitive.
+**Cause.** In memory, `contains`, `startsWith`, `endsWith` and the search ignore case and accents. On a database the applier emits a plain `Contains`, `StartsWith` or `EndsWith` and the database decides: the collation of the column, and what the provider translates them to. On EF Core 10 and 11 with SQLite `Contains` is case sensitive, and `StartsWith` and `EndsWith` (a `LIKE`) ignore the case of ASCII letters but not accents.
 
 **Fix.** Use a column type or collation your provider honors for case-insensitive search, or accept that a search is as case-sensitive as your database. Do not compare `ExecuteInMemory` results and database results for text and expect them to match.
 

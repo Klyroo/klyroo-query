@@ -44,17 +44,17 @@ The flow of a list looks like this:
                                                                        DataListResult<T>
 ```
 
-A filter is a tree. A `FilterRule` holds a key, an operator, a `FilterValue` and an include-empty flag; a `DataListFilterGroup` combines children with AND or OR. `DataListFilterNode`, `FilterValue` (`Text`, `Number`, `Boolean`, `Date`, `Moment`, `List`, `Range`) and `DataListPaging` (`Offset`, `Cursor`, `None`) are C# 15 `closed` hierarchies, so callers can write exhaustive `switch` expressions without a fallback discard arm, and a number is always a `decimal` so that every numeric field type compares exactly. Each `DataListFilter` of the schema belongs to one of five kinds and allows a subset of the 13 operators:
+A filter is a tree. A `FilterRule` holds a key, an operator, a `FilterValue` and an include-empty flag; a `DataListFilterGroup` combines children with AND or OR. `DataListFilterNode`, `FilterValue` (`Text`, `Number`, `Boolean`, `Date`, `Moment`, `List`, `Range`) and `DataListPaging` (`Offset`, `Cursor`, `None`) are C# 15 `closed` hierarchies, so callers can write exhaustive `switch` expressions without a fallback discard arm, and a number is always a `decimal` so that every numeric field type compares exactly. Each `DataListFilter` of the schema belongs to one of five kinds and allows a subset of the 15 operators:
 
 | Kind | Operators |
 | :--- | :--- |
-| Text | `contains` (default), `is`, `isNot` |
+| Text | `contains` (default), `is`, `isNot`; `startsWith` and `endsWith` when `WithOperators` names them |
 | Option | `isAnyOf` (default), `is`, `isNot` |
 | Boolean | `is` (default), `isNot` |
 | Number | `is` (default), `isNot`, `gt`, `gte`, `lt`, `lte`, `between` |
 | Date | `is` (default), `isNot`, `before`, `after`, `between` |
 
-`isEmpty` and `isNotEmpty` can be added to any kind with `WithOperators`.
+`isEmpty` and `isNotEmpty` can be added to any kind with `WithOperators`. `startsWith` and `endsWith` are opt-in for text filters, so a list component that does not know them never offers them unasked.
 
 A facet is the count of rows per option of a filter. By default a facet leaves out its own filter (`ExcludeSelf`), so choosing "Active" does not hide "Closed" from the list of options.
 

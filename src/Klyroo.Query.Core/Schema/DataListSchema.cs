@@ -103,8 +103,8 @@ public abstract class DataListSchema
     public int MaxFacetBuckets { get; internal set; } = 1000;
 
     /// <summary>
-    /// The longest text <see cref="Sanitize(DataListRequest)"/> keeps for the search, for the value of a <c>contains</c> rule and for the search among the options
-    /// of a facet (512 characters unless set); a longer text is cut to it. These texts are searched as substrings in every row, so their length multiplies the work of a request.
+    /// The longest text <see cref="Sanitize(DataListRequest)"/> keeps for the search, for the value of a <c>contains</c>, <c>startsWith</c> or <c>endsWith</c> rule and
+    /// for the search among the options of a facet (512 characters unless set); a longer text is cut to it (an <c>endsWith</c> value keeps its end). These texts are searched as substrings in every row, so their length multiplies the work of a request.
     /// </summary>
     public int MaxSearchLength { get; internal set; } = 512;
 
@@ -148,7 +148,7 @@ public abstract class DataListSchema
     /// less means <see cref="DefaultPageSize"/>), a negative skip becomes 0 and a facet limit is clamped to 1..1000. Hostile input is bounded: rules without
     /// a key and null nodes are dropped, a list keeps at most <see cref="MaxListValues"/> distinct non-null values, a request keeps at most
     /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep, and the search, the value of a <c>contains</c> rule and the
-    /// search of a facet are cut to <see cref="MaxSearchLength"/> characters. A time zone id the server does not know is cleared (UTC). A sort key that cursor
+    /// search of a facet are cut to <see cref="MaxSearchLength"/> characters, as are the values of <c>startsWith</c> rules (their start) and <c>endsWith</c> rules (their end). A time zone id the server does not know is cleared (UTC). A sort key that cursor
     /// paging cannot carry is kept, because offset paging sorts by it: running the request with cursor paging throws an <see cref="InvalidOperationException"/>
     /// that names the key.
     /// <see cref="DataListPaging.None"/> is kept as it is: a request without paging returns every matching row, so an endpoint that takes requests from
@@ -224,6 +224,15 @@ public abstract class DataListSchema
         return text[..length];
     }
 
+    // The end of a suffix cut to MaxSearchLength: every row that ends with the whole text also ends with its last characters. A surrogate pair is never split.
+    private string CutEnd(string text)
+    {
+        if (text.Length <= MaxSearchLength) return text;
+        var start = text.Length - MaxSearchLength;
+        if (char.IsLowSurrogate(text[start])) start++;
+        return text[start..];
+    }
+
     private DataListFilterGroup SanitizeGroup(DataListFilterGroup? group, ref int budget, int depth)
     {
         var children = new List<DataListFilterNode>();
@@ -236,8 +245,11 @@ public abstract class DataListSchema
                 {
                     var clean = Normalize(rule);
                     if (!filter.IsValid(clean)) break;
-                    if (clean is { Operator: FilterOperator.Contains, Value: FilterValue.Text { Value.Length: var length } text } && length > MaxSearchLength)
+                    // a searched text keeps the part that matches more rows, never fewer: the start of a contains or startsWith value, the end of an endsWith value
+                    if (clean is { Operator: FilterOperator.Contains or FilterOperator.StartsWith, Value: FilterValue.Text { Value.Length: var length } text } && length > MaxSearchLength)
                         clean = clean with { Value = new FilterValue.Text(Cut(text.Value)) };
+                    else if (clean is { Operator: FilterOperator.EndsWith, Value: FilterValue.Text { Value.Length: var endLength } suffix } && endLength > MaxSearchLength)
+                        clean = clean with { Value = new FilterValue.Text(CutEnd(suffix.Value)) };
                     budget--;
                     children.Add(clean);
                     break;

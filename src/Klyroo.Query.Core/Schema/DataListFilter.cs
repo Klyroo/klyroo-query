@@ -32,6 +32,9 @@ public enum DataListOptionSort
 public sealed class DataListFilter
 {
     private static readonly FilterOperator[] TextOperators = [FilterOperator.Contains, FilterOperator.Is, FilterOperator.IsNot];
+    // What WithOperators accepts on a text filter: the default set plus the operators a schema opts into, so that a list component built before them never offers them unasked.
+    private static readonly FilterOperator[] TextOptInOperators =
+        [FilterOperator.Contains, FilterOperator.Is, FilterOperator.IsNot, FilterOperator.StartsWith, FilterOperator.EndsWith];
     private static readonly FilterOperator[] OptionOperators = [FilterOperator.IsAnyOf, FilterOperator.Is, FilterOperator.IsNot];
     private static readonly FilterOperator[] BooleanOperators = [FilterOperator.Is, FilterOperator.IsNot];
     private static readonly FilterOperator[] NumberOperators =
@@ -113,7 +116,10 @@ public sealed class DataListFilter
     /// <summary>Where the options come from when they are loaded from a remote source, page by page, with a search. <see langword="null"/> for declared options and for options taken from the counts.</summary>
     public DataListRemoteOptions? RemoteOptions { get; private set; }
 
-    /// <summary>A text filter: <c>contains</c> (default), <c>is</c>, <c>isNot</c>.</summary>
+    /// <summary>
+    /// A text filter: <c>contains</c> (default), <c>is</c>, <c>isNot</c>. <see cref="WithOperators"/> can also allow <c>startsWith</c> and <c>endsWith</c>
+    /// (<c>DataListFilter.Text().WithOperators(FilterOperator.Contains, FilterOperator.StartsWith, FilterOperator.EndsWith)</c>), which are left out by default.
+    /// </summary>
     public static DataListFilter Text() => new(FilterKind.Text, TextOperators, FilterOperator.Contains);
 
     /// <summary>An option filter: <c>isAnyOf</c> (default), <c>is</c>, <c>isNot</c>. Works on strings, enums, numbers, booleans, Guids and dates.</summary>
@@ -151,7 +157,7 @@ public sealed class DataListFilter
     public static DataListFilter Date(DateGranularity granularity = DateGranularity.Day) =>
         new(FilterKind.Date, DateOperators, FilterOperator.Is) { Granularity = granularity };
 
-    /// <summary>Restricts the allowed operators. Each must belong to the kind's set, except <see cref="FilterOperator.IsEmpty"/> and <see cref="FilterOperator.IsNotEmpty"/>, which any kind may add. Resets the default operator to the first one when the old default is no longer allowed.</summary>
+    /// <summary>Sets the allowed operators. Each must belong to the kind's set, except <see cref="FilterOperator.IsEmpty"/> and <see cref="FilterOperator.IsNotEmpty"/>, which any kind may add, and <see cref="FilterOperator.StartsWith"/> and <see cref="FilterOperator.EndsWith"/>, which a text filter may add. Resets the default operator to the first one when the old default is no longer allowed.</summary>
     public DataListFilter WithOperators(params FilterOperator[] operators)
     {
         ArgumentNullException.ThrowIfNull(operators);
@@ -358,7 +364,7 @@ public sealed class DataListFilter
 
     internal static FilterOperator[] BaseOperators(FilterKind kind) => kind switch
     {
-        FilterKind.Text => TextOperators,
+        FilterKind.Text => TextOptInOperators,
         FilterKind.Option => OptionOperators,
         FilterKind.Boolean => BooleanOperators,
         FilterKind.Number => NumberOperators,

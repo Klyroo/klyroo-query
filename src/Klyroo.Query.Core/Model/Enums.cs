@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Klyroo.Query;
 
-/// <summary>The 13 comparison operators of a filter rule. Each filter kind allows a subset (see <see cref="DataListFilter"/>).</summary>
+/// <summary>The 15 comparison operators of a filter rule. Each filter kind allows a subset (see <see cref="DataListFilter"/>).</summary>
 [JsonConverter(typeof(WireEnumConverter<FilterOperator>))]
 public enum FilterOperator
 {
@@ -33,6 +33,18 @@ public enum FilterOperator
     IsEmpty,
     /// <summary>The field is neither null nor an empty string.</summary>
     IsNotEmpty,
+    /// <summary>
+    /// Text starts with the value. Like <see cref="Contains"/>, in memory it ignores case and accents (invariant culture), and on a database it follows the
+    /// provider's translation of <see cref="string.StartsWith(string)"/> (a <c>LIKE 'value%'</c> with <c>%</c> and <c>_</c> escaped, which an index on the column
+    /// can serve). Text filters allow it only when <see cref="DataListFilter.WithOperators"/> names it.
+    /// </summary>
+    StartsWith,
+    /// <summary>
+    /// Text ends with the value. Like <see cref="Contains"/>, in memory it ignores case and accents (invariant culture), and on a database it follows the
+    /// provider's translation of <see cref="string.EndsWith(string)"/> (a <c>LIKE '%value'</c> with <c>%</c> and <c>_</c> escaped). Text filters allow it only
+    /// when <see cref="DataListFilter.WithOperators"/> names it.
+    /// </summary>
+    EndsWith,
 }
 
 /// <summary>The five kinds of filter a field can have.</summary>

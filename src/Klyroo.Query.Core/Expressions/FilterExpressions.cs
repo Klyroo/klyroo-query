@@ -20,6 +20,10 @@ internal static class TextFold
 
     public static bool Contains(string haystack, string needle) =>
         CultureInfo.InvariantCulture.CompareInfo.IndexOf(haystack, needle, Options) >= 0;
+
+    public static bool StartsWith(string text, string prefix) => CultureInfo.InvariantCulture.CompareInfo.IsPrefix(text, prefix, Options);
+
+    public static bool EndsWith(string text, string suffix) => CultureInfo.InvariantCulture.CompareInfo.IsSuffix(text, suffix, Options);
 }
 
 /// <summary>
@@ -37,6 +41,10 @@ internal static class TextFold
 internal static class FilterExpressions
 {
     private static readonly MethodInfo StringContains = typeof(string).GetMethod(nameof(string.Contains), [typeof(string)])!;
+    private static readonly MethodInfo StringStartsWith = typeof(string).GetMethod(nameof(string.StartsWith), [typeof(string)])!;
+    private static readonly MethodInfo StringEndsWith = typeof(string).GetMethod(nameof(string.EndsWith), [typeof(string)])!;
+    private static readonly MethodInfo FoldStartsWith = typeof(TextFold).GetMethod(nameof(TextFold.StartsWith))!;
+    private static readonly MethodInfo FoldEndsWith = typeof(TextFold).GetMethod(nameof(TextFold.EndsWith))!;
     private static readonly MethodInfo IndexOf = typeof(CompareInfo).GetMethod(nameof(CompareInfo.IndexOf), [typeof(string), typeof(string), typeof(CompareOptions)])!;
     private static readonly MethodInfo ContainsDefinition = ((Func<IEnumerable<int>, int, bool>)Enumerable.Contains).Method.GetGenericMethodDefinition();
 
@@ -144,9 +152,27 @@ internal static class FilterExpressions
         return Expression.AndAlso(notNull, contains);
     }
 
-    private static Expression TextRule(Expression v, FilterOperator op, FilterValue.Text value, bool inMemory) => op == FilterOperator.Contains
-        ? ContainsText(v, value.Value, inMemory)
-        : Expression.Equal(v, Param(value.Value, typeof(string)));
+    /// <summary>
+    /// <c>startsWith</c> and <c>endsWith</c>: in memory the same folding as <c>contains</c> (case and accents ignored, invariant culture); for a provider plain
+    /// <see cref="string.StartsWith(string)"/> and <see cref="string.EndsWith(string)"/> with the value as a parameter, which EF Core translates to a <c>LIKE</c>
+    /// whose <c>%</c>, <c>_</c> and escape characters it escapes itself (no pattern is ever built from the value here).
+    /// </summary>
+    private static Expression AffixText(Expression v, string affix, bool prefix, bool inMemory)
+    {
+        var notNull = Expression.NotEqual(v, Expression.Constant(null, typeof(string)));
+        Expression test = inMemory
+            ? Expression.Call(prefix ? FoldStartsWith : FoldEndsWith, v, Param(affix, typeof(string)))
+            : Expression.Call(v, prefix ? StringStartsWith : StringEndsWith, Param(affix, typeof(string)));
+        return Expression.AndAlso(notNull, test);
+    }
+
+    private static Expression TextRule(Expression v, FilterOperator op, FilterValue.Text value, bool inMemory) => op switch
+    {
+        FilterOperator.Contains => ContainsText(v, value.Value, inMemory),
+        FilterOperator.StartsWith => AffixText(v, value.Value, prefix: true, inMemory),
+        FilterOperator.EndsWith => AffixText(v, value.Value, prefix: false, inMemory),
+        _ => Expression.Equal(v, Param(value.Value, typeof(string))),
+    };
 
     // ---- option
 

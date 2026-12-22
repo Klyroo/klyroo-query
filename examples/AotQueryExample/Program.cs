@@ -1,7 +1,7 @@
 using System.Text.Json;
 using Klyroo.Query;
 
-// What a NativeAOT image has to run: fields of an enum, a DateOnly and a TimeOnly, option and date filters, facets, cursor paging,
+// What a NativeAOT image has to run: fields of an enum, a DateOnly and a TimeOnly, option, text and date filters, facets, cursor paging,
 // a state read back from the URL and a request serialized with the source-generated JSON context. Exits with 1 when a result is wrong,
 // so the published image checks itself.
 Item[] data =
@@ -14,6 +14,7 @@ Item[] data =
 var schema = DataListSchema.For<Item>(s => s
     .RowKey(i => i.Id)
     .Search(i => i.Name)
+    .Field(i => i.Name, f => f.Key("name").Filter(DataListFilter.Text().WithOperators(FilterOperator.Contains, FilterOperator.StartsWith, FilterOperator.EndsWith)))
     .Field(i => i.Score, f => f.Key("score").Sortable().Filter(DataListFilter.Number()))
     .Field(i => i.Status, f => f.Key("status").Sortable().Filter(DataListFilter.Option().WithFacets()))
     .Field(i => i.Due, f => f.Key("due").Sortable().Filter(DataListFilter.Date()))
@@ -43,6 +44,11 @@ var filtered = schema.ExecuteInMemory(data, new DataListRequest(
 Check("enum, date and time filters", "Alpha,Gamma", string.Join(',', filtered.Items.Select(i => i.Name)));
 Check("enum facet", "Open=2", string.Join(',', filtered.Facets![0].Options.Select(o => $"{o.Value}={o.Count}")));
 Check("time facet", "09:00=1,14:30:45=1", string.Join(',', filtered.Facets[1].Options.OrderBy(o => o.Value, StringComparer.Ordinal).Select(o => $"{o.Value}={o.Count}")));
+
+string Affix(FilterOperator op, string value) => string.Join(',', schema.ExecuteInMemory(data, new DataListRequest(
+    DataListPaging.None.Instance, [], DataListFilterGroup.And(new FilterRule("name", op, new FilterValue.Text(value))))).Items.Select(i => i.Name));
+Check("text startsWith, ignoring case", "Alpha", Affix(FilterOperator.StartsWith, "al"));
+Check("text endsWith, ignoring case", "Beta,Delta", Affix(FilterOperator.EndsWith, "TA"));
 
 var walked = new List<int>();
 string? cursor = null;

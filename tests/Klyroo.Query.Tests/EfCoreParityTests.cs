@@ -34,7 +34,7 @@ public sealed class EfCoreParityTests
     }
 
     private static readonly FilterOperator[] TextOperators =
-        [FilterOperator.Contains, FilterOperator.Is, FilterOperator.IsNot, FilterOperator.IsEmpty, FilterOperator.IsNotEmpty];
+        [FilterOperator.Contains, FilterOperator.Is, FilterOperator.IsNot, FilterOperator.IsEmpty, FilterOperator.IsNotEmpty, FilterOperator.StartsWith, FilterOperator.EndsWith];
     private static readonly FilterOperator[] NumberOperators =
         [FilterOperator.Is, FilterOperator.IsNot, FilterOperator.Gt, FilterOperator.Gte, FilterOperator.Lt, FilterOperator.Lte, FilterOperator.Between, FilterOperator.IsEmpty, FilterOperator.IsNotEmpty];
     private static readonly FilterOperator[] DateOperators =
@@ -65,6 +65,9 @@ public sealed class EfCoreParityTests
         new() { Id = 5, Name = "Elena Rossi", Note = null, Dept = "Design", Level = Level.Mid, Score = 100, Amount = 135.75, Active = true, Flag = null, Hired = new(2022, 11, 5), Seen = new(2025, 12, 31, 12, 0, 0), Opens = new(18, 0) },
         new() { Id = 6, Name = "Farid Haddad", Note = "Lead", Dept = "Product", Level = Level.Low, Score = 0, Amount = 0, Active = false, Flag = true, Hired = new(2024, 3, 15), Seen = new(2026, 2, 1, 10, 0, 0), Opens = new(14, 30, 15) },
         new() { Id = 7, Name = "Grace Ho", Note = "Remote lead", Dept = "", Level = Level.Mid, Score = 85, Amount = 95, Active = true, Flag = false, Hired = new(2025, 1, 10), Seen = new(2026, 1, 9, 23, 59, 59), Opens = new(18, 0) },
+        // LIKE wildcards in the data: an unescaped '%' or '_' in a startsWith or endsWith value would match the row after them too.
+        new() { Id = 8, Name = "Ivy_Lopez", Note = "100% Lead", Dept = "Design", Level = Level.Low, Score = 55, Amount = 60, Active = false, Flag = null, Hired = new(2021, 2, 2), Seen = null, Opens = new(9, 0) },
+        new() { Id = 9, Name = "IvyXLopez", Note = "100X Lead_", Dept = "Design", Level = Level.Low, Score = 55, Amount = 60, Active = false, Flag = null, Hired = new(2021, 2, 2), Seen = null, Opens = new(9, 0) },
     ];
 
     private static FilterValue.Text Text(string value) => new(value);
@@ -83,6 +86,19 @@ public sealed class EfCoreParityTests
         ["note is"] = new FilterRule("note", FilterOperator.Is, Text("Lead")),
         ["note isNot"] = new FilterRule("note", FilterOperator.IsNot, Text("Lead")),
         ["note isNot or empty"] = new FilterRule("note", FilterOperator.IsNot, Text("Lead"), IncludeEmpty: true),
+        ["name startsWith"] = new FilterRule("name", FilterOperator.StartsWith, Text("Gra")),
+        ["name endsWith"] = new FilterRule("name", FilterOperator.EndsWith, Text("Chen")),
+        // SQLite's LIKE ignores the case of ASCII letters, so here the database agrees with memory (contains, an instr(), does not)
+        ["name startsWith, other case"] = new FilterRule("name", FilterOperator.StartsWith, Text("gRA")),
+        ["name startsWith, whole value"] = new FilterRule("name", FilterOperator.StartsWith, Text("Bob Chen")),
+        ["name startsWith an underscore"] = new FilterRule("name", FilterOperator.StartsWith, Text("Ivy_")),
+        ["name endsWith an underscore"] = new FilterRule("name", FilterOperator.EndsWith, Text("_Lopez")),
+        ["note startsWith a percent sign"] = new FilterRule("note", FilterOperator.StartsWith, Text("100%")),
+        ["note endsWith a percent sign"] = new FilterRule("note", FilterOperator.EndsWith, Text("% Lead")),
+        ["note endsWith an underscore"] = new FilterRule("note", FilterOperator.EndsWith, Text("Lead_")),
+        ["note startsWith a backslash"] = new FilterRule("note", FilterOperator.StartsWith, Text("\\")),
+        ["note startsWith or empty"] = new FilterRule("note", FilterOperator.StartsWith, Text("Re"), IncludeEmpty: true),
+        ["note endsWith or empty"] = new FilterRule("note", FilterOperator.EndsWith, Text("ead"), IncludeEmpty: true),
         ["note isEmpty"] = new FilterRule("note", FilterOperator.IsEmpty),
         ["note isNotEmpty"] = new FilterRule("note", FilterOperator.IsNotEmpty),
         ["dept isAnyOf"] = new FilterRule("dept", FilterOperator.IsAnyOf, List("Engineering", "Design")),
@@ -159,6 +175,47 @@ public sealed class EfCoreParityTests
         var sql = (await EfAsyncQueryExecutor.ToListAsync(Schema.Apply(db.Rows.AsNoTracking(), request).Page, ct)).Select(r => r.Id).ToList();
 
         Assert.Equal(memory, sql);
+    }
+
+    // The parity above proves that both sides agree; these pin what they agree on, so a wildcard that both sides read as a wildcard cannot pass.
+    [Theory]
+    [InlineData("name startsWith", new[] { 7 })]
+    [InlineData("name endsWith", new[] { 2 })]
+    [InlineData("name startsWith, other case", new[] { 7 })]
+    [InlineData("name startsWith, whole value", new[] { 2 })]
+    [InlineData("name startsWith an underscore", new[] { 8 })]
+    [InlineData("name endsWith an underscore", new[] { 8 })]
+    [InlineData("note startsWith a percent sign", new[] { 8 })]
+    [InlineData("note endsWith a percent sign", new[] { 8 })]
+    [InlineData("note endsWith an underscore", new[] { 9 })]
+    [InlineData("note startsWith a backslash", new int[0])]
+    [InlineData("note startsWith or empty", new[] { 2, 3, 4, 5, 7 })]
+    [InlineData("note endsWith or empty", new[] { 1, 2, 3, 5, 6, 7, 8 })]
+    public async Task StartsWith_and_endsWith_match_the_value_literally_in_SQL_and_in_memory(string name, int[] expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var request = new DataListRequest(DataListPaging.None.Instance, [], DataListFilterGroup.And(Cases[name]));
+
+        var memory = Schema.ExecuteInMemory(Data(), request).Items.Select(r => r.Id).ToList();
+        await using var db = await OpenAsync(ct);
+        var sql = (await EfAsyncQueryExecutor.ToListAsync(Schema.Apply(db.Rows.AsNoTracking(), request).Page, ct)).Select(r => r.Id).ToList();
+
+        Assert.Equal(expected, memory);
+        Assert.Equal(expected, sql);
+    }
+
+    [Fact]
+    public async Task StartsWith_is_a_LIKE_prefix_with_the_value_as_a_parameter()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = await OpenAsync(ct);
+        var request = new DataListRequest(DataListPaging.None.Instance, [], DataListFilterGroup.And(new FilterRule("name", FilterOperator.StartsWith, Text("Gra"))));
+
+        var sql = Schema.Apply(db.Rows.AsNoTracking(), request).Page.ToQueryString();
+
+        // EF Core 10/11 on SQLite: WHERE "r"."Name" LIKE @p_startswith ESCAPE '\', with @p_startswith = 'Gra%' (the value escaped, then the wildcard)
+        Assert.Matches(@"""Name"" LIKE @\w+ ESCAPE", sql);
+        Assert.Contains("'Gra%'", sql, StringComparison.Ordinal);
     }
 
     [Fact]

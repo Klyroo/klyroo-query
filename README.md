@@ -41,7 +41,7 @@ The [playground](https://klyroo.xyz/playground/query/) builds a `DataListRequest
 ## Features
 
 - **Typed schema**: declare sortable fields, filters, search fields, collection fields and defaults with expressions such as `c => c.Country!.Name`, so there are no field names to mistype and nothing reflects over strings.
-- **Filter tree**: five filter kinds (text, option, boolean, number, date), 13 operators, nested AND/OR groups, and an include-empty flag on a rule.
+- **Filter tree**: five filter kinds (text, option, boolean, number, date), 15 operators (with `startsWith` and `endsWith` for text, which translate to an index-friendly `LIKE`), nested AND/OR groups, and an include-empty flag on a rule.
 - **One request, several backends**: `ExecuteInMemory` runs a request over a collection, and `Apply` turns the same request into `IQueryable` operators that EF Core translates to SQL.
 - **Paging and facets**: offset paging, keyset cursor paging with a stable sort (nulls last, row key as the tie-break), and option counts per filter.
 - **Request validation**: `Sanitize` drops unknown keys, operators the filter does not allow, malformed values and oversized pages before a request reaches your data.

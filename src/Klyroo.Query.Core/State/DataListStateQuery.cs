@@ -14,7 +14,7 @@ namespace Klyroo.Query;
 /// <item><term><c>ps</c></term><description>the page size, from 1 to the schema's maximum</description></item>
 /// <item><term><c>s</c></term><description>the sort, <c>name|-age</c> (a leading <c>-</c> is descending); present and empty means "no sort"</description></item>
 /// <item><term><c>f.&lt;key&gt;</c></term><description>a filter rule with the default operator of its kind</description></item>
-/// <item><term><c>f.&lt;key&gt;.&lt;op&gt;</c></term><description>a filter rule with another operator (<c>contains is isAnyOf isNot gt gte lt lte between before after isEmpty isNotEmpty</c>)</description></item>
+/// <item><term><c>f.&lt;key&gt;.&lt;op&gt;</c></term><description>a filter rule with another operator (<c>contains is isAnyOf isNot gt gte lt lte between before after isEmpty isNotEmpty startsWith endsWith</c>)</description></item>
 /// <item><term><c>c</c></term><description>the cursor</description></item>
 /// <item><term><c>l</c></term><description><c>table</c> or <c>grid</c></description></item>
 /// </list>
