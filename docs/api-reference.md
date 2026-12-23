@@ -4,9 +4,24 @@
 
 ## Klyroo.Query.Core
 
-Static classes and extensions (5) · Classes (12) · Records (28) · Interfaces (1) · Enums (9) · Delegates (3)
+Static classes and extensions (6) · Classes (12) · Records (28) · Interfaces (1) · Enums (9) · Delegates (3)
 
 ### Static classes and extensions
+
+#### `DataListSchemaExport`
+
+`Klyroo.Query` · service
+
+Describes what a client may ask of a `DataListSchema`, for API documentation and client generators: the sortable and filterable fields with their types and operators as a JSON Schema (`DataListSchemaExport.ToJsonSchema`), and the URL query keys that `DataListStateQuery` reads as OpenAPI parameter objects (`DataListSchemaExport.ToOpenApiParameters`). Both are plain `JsonObject` trees, built without reflection over the row type and without a dependency on an OpenAPI library: write them with `ToJsonString()`, or hand them to the document transformer of your OpenAPI generator.
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `const JsonSchemaDialect = "https://json-schema.org/draft/2020-12/schema"` | `string` | The JSON Schema dialect of `DataListSchemaExport.ToJsonSchema`. |
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `static ToJsonSchema(DataListSchema schema)` | `JsonObject` | A JSON Schema (draft 2020-12) of the fields a request can sort or filter on: one property per field key, with the JSON type of its value (an enum as its names, a date as `format: date`, a collection as an array, a `Nullable` value as nullable), `x-klyroo-sortable`, and `x-klyroo-filter` with the kind, the allowed operators (their wire names, `isAnyOf`) and the default operator. Fields that can be neither sorted nor filtered are left out. The root says whether the schema has a search (`x-klyroo-search`, with its longest text), its default sort (`x-klyroo-defaultSort`), and the query-only filters, which are not fields (`x-klyroo-queryFilters`). |
+| `static ToOpenApiParameters(DataListSchema schema, string? prefix = null)` | `JsonArray` | The OpenAPI 3 parameter objects (`in: query`, none required) of the URL keys that `DataListStateQuery.FromQuery` reads for this schema, for a GET endpoint that takes a list state from its query string: `q` (when the schema has a search), `p`, `ps`, `s` (when fields are sortable, with a pattern of the sortable keys), `c` and `cb` (when the schema has a row key), and one parameter per filter and allowed operator, named as `DataListStateQuery.FilterParameterName` names it (`f.status` for the default operator, `f.status.isNot` for another). Each description says what the value means and how it is written. A filter parameter also carries `x-klyroo-filter` (`key`, `kind`, `operator`) and the JSON Schema of the field value as `x-klyroo-valueSchema`; its own `schema` is a string, because the URL form adds tokens to the value (`,~` includes empty rows, `from..to` is a range). |
 
 #### `DataListStateQuery`
 
@@ -59,8 +74,8 @@ Applies a `DataListRequest` to an `IQueryable` of any provider (EF Core, for one
 | :--- | :--- | :--- |
 | `static Apply<T>(DataListSchema<T> schema, IQueryable<T> source, DataListRequest request)` | `DataListQuery<T>` | Builds the queries of a request. The request is first passed through `DataListSchema.Sanitize`, and query-only filters are skipped (read them with `DataListSchema.QueryFilterRules` and apply them to `source` before this call). Rows are ordered by the sort (the schema default when the request has none), nulls last in both directions, then by the row key when the schema has one, so that pages never repeat or skip a row. Cursor paging is a keyset `WHERE` over the sort values and the row key. Without a row key, rows that tie on the sort (or every row, when there is no sort) come in an order the database chooses, which can change between two queries, so offset pages can repeat or skip them: declare `RowKey` for a list read from a database. |
 | `static FacetQueries<T>(DataListSchema<T> schema, IQueryable<T> source, DataListRequest request)` | `IReadOnlyList<DataListFacetQuery<T>>` | The count queries of the requested facets (the sanitized ones: option and boolean fields), one per facet, for the caller to run. A facet counts the rows that match the search and the filters, leaving out the facet's own filter in the default `FacetMode.ExcludeSelf` mode. |
-| `static ToResult<T>(DataListSchema<T> schema, DataListRequest request, IReadOnlyList<T> pageRows, int? totalCount = null, IReadOnlyList<DataListFacetResult>? facets = null)` | `DataListResult<T>` | The `DataListResult` of an offset or unpaged request from what the caller loaded: the rows of `DataListQuery.Page`, the count of `DataListQuery.Matching` and the facets (`DataListFacetQuery.ToResult`). |
-| `static ToResult<T>(DataListSchema<T> schema, DataListRequest request, IReadOnlyList<DataListRow<T>> rows, int? totalCount = null, IReadOnlyList<DataListFacetResult>? facets = null)` | `DataListResult<T>` | The `DataListResult` of any request from the rows of `DataListQuery.Rows`. With cursor paging the extra row is removed and `DataListResult.NextCursor` is made from the sort values and the key that the database returned for the last row of the page. |
+| `static ToResult<T>(DataListSchema<T> schema, DataListRequest request, IReadOnlyList<T> pageRows, int? totalCount = null, IReadOnlyList<DataListFacetResult>? facets = null)` | `DataListResult<T>` | The `DataListResult` of an offset or unpaged request from what the caller loaded: the rows of `DataListQuery.Page`, the count of `DataListQuery.Matching` and the facets (`DataListFacetQuery.ToResult`). Without a count (`Offset.Count` `false`) the extra row of the page is removed and sets `DataListResult.HasNextPage`. |
+| `static ToResult<T>(DataListSchema<T> schema, DataListRequest request, IReadOnlyList<DataListRow<T>> rows, int? totalCount = null, IReadOnlyList<DataListFacetResult>? facets = null)` | `DataListResult<T>` | The `DataListResult` of any request from the rows of `DataListQuery.Rows`. With cursor paging the extra row is removed, the rows of a backward page are put back in the order of the sort, and `DataListResult.NextCursor` and `DataListResult.PreviousCursor` are made from the sort values and the key that the database returned for the last and the first row of the page. |
 
 #### `QueryCodecs`
 
@@ -179,7 +194,7 @@ The definition of a filter: its kind, the operators it allows, its default opera
 | `static Option()` | `DataListFilter` | An option filter: `isAnyOf` (default), `is`, `isNot`. Works on strings, enums, numbers, booleans, Guids and dates. |
 | `static Option(params DataListFilterOption[] options)` | `DataListFilter` | An option filter with the options its editor lists (value and label). |
 | `static Option(params string[] values)` | `DataListFilter` | An option filter that lists `values`, each labelled by itself. |
-| `static Text()` | `DataListFilter` | A text filter: `contains` (default), `is`, `isNot`. |
+| `static Text()` | `DataListFilter` | A text filter: `contains` (default), `is`, `isNot`. `DataListFilter.WithOperators` can also allow `startsWith` and `endsWith` (`DataListFilter.Text().WithOperators(FilterOperator.Contains, FilterOperator.StartsWith, FilterOperator.EndsWith)`), which are left out by default. |
 | `WithDefault(FilterValue value, FilterOperator? op = null, bool includeEmpty = false)` | `DataListFilter` | Sets the default rule: effective without a URL override, omitted from the URL. |
 | `WithDefaultOperator(FilterOperator op)` | `DataListFilter` | Sets the operator used when none is given. It must be allowed. |
 | `WithFacetMode(FacetMode mode)` | `DataListFilter` | Chooses whether the counts of this filter keep its own rule (`FacetMode.IncludeSelf`) or leave it out (`FacetMode.ExcludeSelf`, the default). |
@@ -188,7 +203,7 @@ The definition of a filter: its kind, the operators it allows, its default opera
 | `WithMaxRangeDays(int days)` | `DataListFilter` | Limits the days a range of a date editor may cover (both ends included). Only date filters. An editor limit only: the URL and the server do not enforce it. |
 | `WithNumberDisplay(DataListNumberDisplay display)` | `DataListFilter` | Chooses how a number editor shows its value. A slider needs `DataListFilter.Min` and `DataListFilter.Max`; without them the editor shows the field. |
 | `WithNumberFormat(string format)` | `DataListFilter` | Sets the format the filter tag writes a number with (the tag only, not the editor). Only number filters. |
-| `WithOperators(params FilterOperator[] operators)` | `DataListFilter` | Restricts the allowed operators. Each must belong to the kind's set, except `FilterOperator.IsEmpty` and `FilterOperator.IsNotEmpty`, which any kind may add. Resets the default operator to the first one when the old default is no longer allowed. |
+| `WithOperators(params FilterOperator[] operators)` | `DataListFilter` | Sets the allowed operators. Each must belong to the kind's set, except `FilterOperator.IsEmpty` and `FilterOperator.IsNotEmpty`, which any kind may add, and `FilterOperator.StartsWith` and `FilterOperator.EndsWith`, which a text filter may add. Resets the default operator to the first one when the old default is no longer allowed. |
 | `WithOptionLimit(int limit)` | `DataListFilter` | Lists only the first options of an option filter, with a "show more" button for the others. The selected options always show. |
 | `WithOptions(params DataListFilterOption[] options)` | `DataListFilter` | Sets the options the editor lists. Only for option filters. |
 | `WithOptionSort(DataListOptionSort sort)` | `DataListFilter` | Orders the declared options and the counted options of an option filter by count or by label (`DataListFilter.OptionSort`). Remote options keep the order of their source: the sort is ignored for them. |
@@ -256,9 +271,9 @@ The two queries of a request, for the caller to run: `DataListQuery.Matching` co
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `Matching` | `IQueryable<T>` | The rows that match the filter and the search, unordered and unpaged: count them to get the total. |
-| `Page` | `IQueryable<T>` | The page: `DataListQuery.Matching` sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging it holds one row more than the page size, which `QueryableDataList`.ToResult uses to know that a next page exists and removes. |
-| `Rows` | `IQueryable<DataListRow<T>>` | `DataListQuery.Page` with each row's sort values and key read by the database next to it (`DataListRow`). Load this one for cursor paging: the next cursor is made from these values, not from the loaded entity, so a sort on `e.Department.Name` needs no `Include` and a projected row type needs nothing special. For offset paging or no paging, `DataListQuery.Page` is enough. |
-| `WantsTotal` | `bool` | Whether the result carries a total: always for offset and no paging, for a cursor only when the request asked (`Count`). Count `DataListQuery.Matching` only then. |
+| `Page` | `IQueryable<T>` | The page: `DataListQuery.Matching` sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging, and with offset paging without a count (`Offset.Count` `false`), it holds one row more than the page size, which `QueryableDataList`.ToResult uses to know that a next page exists and removes. |
+| `Rows` | `IQueryable<DataListRow<T>>` | `DataListQuery.Page` with each row's sort values and key read by the database next to it (`DataListRow`). Load this one for cursor paging: the cursors are made from these values, not from the loaded entity, so a sort on `e.Department.Name` needs no `Include` and a projected row type needs nothing special. For offset paging or no paging, `DataListQuery.Page` is enough. A backward cursor page (`Cursor.Before`, `Cursor.FromEnd`) is read in the reverse order of the sort; `QueryableDataList`.ToResult puts it back in order. |
+| `WantsTotal` | `bool` | Whether the result carries a total: always without paging, for offset and cursor paging when the request asked (`Count`, which offset paging sets by default). Count `DataListQuery.Matching` only then: otherwise no `COUNT` query needs to run. |
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
@@ -313,7 +328,7 @@ Describes what a data list can do with a row type: its fields, which are sortabl
 | `MaxFilterRules` | `int` | The most filter rules `DataListSchema.Sanitize` keeps (100 unless set); later ones are dropped. Bounds the work a hostile request can ask for. |
 | `MaxListValues` | `int` | The most values `DataListSchema.Sanitize` keeps in the list of one rule (500 unless set); later ones are dropped. |
 | `MaxPageSize` | `int` | The largest page a request may ask for (500 unless set). |
-| `MaxSearchLength` | `int` | The longest text `DataListSchema.Sanitize` keeps for the search, for the value of a `contains` rule and for the search among the options of a facet (512 characters unless set); a longer text is cut to it. These texts are searched as substrings in every row, so their length multiplies the work of a request. |
+| `MaxSearchLength` | `int` | The longest text `DataListSchema.Sanitize` keeps for the search, for the value of a `contains`, `startsWith` or `endsWith` rule and for the search among the options of a facet (512 characters unless set); a longer text is cut to it (an `endsWith` value keeps its end). These texts are searched as substrings in every row, so their length multiplies the work of a request. |
 | `SortKeys` | `IReadOnlyList<string>` | The keys of the sortable fields. |
 
 | Method | Returns | Description |
@@ -364,7 +379,7 @@ The fluent description of a `DataListSchema`, passed to `DataListSchema.For`.
 | `MaxFilterRules(int count)` | `DataListSchemaBuilder<T>` | The most filter rules a sanitized request keeps (100 by default). |
 | `MaxListValues(int count)` | `DataListSchemaBuilder<T>` | The most values a sanitized request keeps in the list of one rule (500 by default). |
 | `MaxPageSize(int size)` | `DataListSchemaBuilder<T>` | The largest page a request may ask for (500 by default). |
-| `MaxSearchLength(int length)` | `DataListSchemaBuilder<T>` | The longest search, `contains` value and facet search a sanitized request keeps (512 characters by default); a longer text is cut. See `DataListSchema.MaxSearchLength`. |
+| `MaxSearchLength(int length)` | `DataListSchemaBuilder<T>` | The longest search, `contains`, `startsWith` or `endsWith` value and facet search a sanitized request keeps (512 characters by default); a longer text is cut. See `DataListSchema.MaxSearchLength`. |
 | `QueryFilter(string key, DataListFilter filter)` | `DataListSchemaBuilder<T>` | A filter that is not a field of the row: its rules reach the provider (`DataListSchema.QueryFilterRules`) but the in-memory executor never matches rows against them. Use it for server-side switches such as `archived`. |
 | `RowKey<TKey>(Expression<Func<T, TKey>> selector)` | `DataListSchemaBuilder<T>` | The stable identity of a row, used for selection and as the cursor tie-break. Converted to text in the invariant culture. |
 | `RowLabel(Func<T, string?> label)` | `DataListSchemaBuilder<T>` | The label that names a row for assistive technology ("Select Alice"). |
@@ -391,17 +406,23 @@ A boolean.
 
 `Klyroo.Query` · record · inherits `DataListPaging`
 
-Keyset paging: the page after an opaque cursor.
+Keyset paging: the page after an opaque cursor, or with `Cursor.Before` or `Cursor.FromEnd` the page before it. The rows of a page are always in the order of the sort, whichever way the walk goes.
 
 | Constructor | Description |
 | :--- | :--- |
-| `Cursor(string? After, int Take, bool Count = false)` | Keyset paging: the page after an opaque cursor. |
+| `Cursor(string? After, int Take, bool Count = false)` | Keyset paging: the page after an opaque cursor, or with `Cursor.Before` or `Cursor.FromEnd` the page before it. The rows of a page are always in the order of the sort, whichever way the walk goes. |
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `After` (init) | `string?` | The cursor of the previous page (`DataListResult.NextCursor`), or `null` for the first page. |
+| `Before` (init) | `string?` | The cursor of a row (`DataListResult.PreviousCursor` of the current page): the page holds the `Cursor.Take` rows that sort just before that row, in the order of the sort. Setting it pages backward, as `Cursor.FromEnd` does. With `Cursor.After` too, the page holds the last `Cursor.Take` rows between the two. |
 | `Count` (init) | `bool` | Also compute `DataListResult.TotalCount`. |
+| `FromEnd` (init) | `bool` | Pages backward: the page holds the last `Cursor.Take` rows that sort before `Cursor.Before`, or the last `Cursor.Take` rows of the list when `Cursor.Before` is `null`. `Cursor.Backward` sets it. |
 | `Take` (init) | `int` | Page size. |
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `static Backward(string? before, int take, bool count = false)` | `DataListPaging.Cursor` | The page before a cursor: `DataListPaging.Cursor.Backward(page.PreviousCursor, 25)`. With a `null` cursor, the last page of the list. |
 
 #### `DataListFacetOption`
 
@@ -584,8 +605,11 @@ A page of rows and what goes with it.
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `Facets` (init) | `IReadOnlyList<DataListFacetResult>?` | The requested facet counts. |
+| `HasNextPage` (init) | `bool` | Whether rows follow this page. Offset paging: rows exist after `Skip + Items.Count` (from the total, or from the extra row read when the request set `Offset.Count` to `false`). Cursor paging: `DataListResult.NextCursor` is set, which this property always reports. `false` without paging. |
+| `HasPreviousPage` (init) | `bool` | Whether rows come before this page. Offset paging: `Offset.Skip` is above 0. Cursor paging: `DataListResult.PreviousCursor` is set, which this property always reports. `false` without paging. |
 | `Items` (init) | `IReadOnlyList<T>` | The rows of the page. |
-| `NextCursor` (init) | `string?` | The cursor of the next page, or `null` after the last one (cursor paging only). |
+| `NextCursor` (init) | `string?` | The cursor of the last row of the page, for the page after it, or `null` when no row comes after (cursor paging only). A backward page has one when it was loaded before a cursor. |
+| `PreviousCursor` (init) | `string?` | The cursor of the first row of the page, for the page before it (`DataListPaging.Cursor.Backward(PreviousCursor, take)`), or `null` when no row comes before (cursor paging only). A forward page has one when it was loaded after a cursor; a backward page when rows remain before it. |
 | `TotalCount` (init) | `int?` | Rows matching the filter and search across all pages; `null` when not computed. |
 
 #### `DataListSearch`
@@ -621,7 +645,7 @@ One sort rule.
 
 `Klyroo.Query` · record
 
-The state of a data list as the user left it: search, filters, sort, page, page size, layout and, for cursor paging, the cursor. Immutable. `DataListStateQuery` converts it to and from URL query keys.
+The state of a data list as the user left it: search, filters, sort, page, page size, layout and, for cursor paging, the cursor (and, paging backward, the cursor the page ends before). Immutable. `DataListStateQuery` converts it to and from URL query keys.
 
 | Constructor | Description |
 | :--- | :--- |
@@ -633,6 +657,7 @@ The state of a data list as the user left it: search, filters, sort, page, page 
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
+| `Before` (init) | `string?` | Paging backward in cursor mode (`cb`): the cursor of the row the page ends before (`DataListResult.PreviousCursor` of the page that was on screen), or `null` to page forward from `DataListState.Cursor`. `DataListState.ToRequest` then asks for `Cursor.Backward`. A state usually holds one of the two; with both, the page holds the rows between them. |
 | `Cursor` (init) | `string?` | The cursor of the current page in cursor mode (`c`), `null` on the first page. |
 | `Filters` (init) | `IReadOnlyList<FilterRule>` | The filter rules, combined with AND (`f.<key>`). |
 | `static Initial` | `DataListState` | The state with nothing applied: empty search, no filters or sort, page 1, 50 rows, table layout. |
@@ -644,7 +669,7 @@ The state of a data list as the user left it: search, filters, sort, page, page 
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
-| `ToRequest(bool cursorPaging = false, IReadOnlyList<DataListFacetRequest>? facets = null, string? timeZone = null)` | `DataListRequest` | Builds the request for this state: offset paging at `DataListState.Page`, or cursor paging with `DataListState.Cursor` when `cursorPaging` is set. `timeZone` is the IANA id of the browser's time zone (`DataListRequest.TimeZone`); it comes from the client at request time, not from the state. |
+| `ToRequest(bool cursorPaging = false, IReadOnlyList<DataListFacetRequest>? facets = null, string? timeZone = null)` | `DataListRequest` | Builds the request for this state: offset paging at `DataListState.Page`, or cursor paging with `DataListState.Cursor` when `cursorPaging` is set (backward, before `DataListState.Before`, when it is set). `timeZone` is the IANA id of the browser's time zone (`DataListRequest.TimeZone`); it comes from the client at request time, not from the state. |
 
 #### `FilterValue.Date`
 
@@ -747,6 +772,7 @@ Skip a number of rows, then take a page.
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
+| `Count` (init) | `bool` | Whether the result carries `DataListResult.TotalCount` (`true`, the default). `false` skips the count: no `COUNT` query runs on a database (`DataListQuery.WantsTotal` is `false`), the page query reads one row more than `Offset.Take`, and `DataListResult.HasNextPage` says whether that row exists. For a list that shows "next" and "previous" without a page count, over a table where counting costs as much as reading: `new DataListPaging.Offset(0, 25) { Count = false }`. |
 | `Number` | `int` | The 1-based page number: `Skip / Take + 1`. |
 | `Skip` (init) | `int` | Rows to skip. |
 | `Take` (init) | `int` | Page size. |
@@ -912,7 +938,7 @@ The five kinds of filter a field can have.
 
 `Klyroo.Query` · enum
 
-The 13 comparison operators of a filter rule. Each filter kind allows a subset (see `DataListFilter`).
+The 15 comparison operators of a filter rule. Each filter kind allows a subset (see `DataListFilter`).
 
 | Value | Description |
 | :--- | :--- |
@@ -929,6 +955,8 @@ The 13 comparison operators of a filter rule. Each filter kind allows a subset (
 | `After` | Strictly after a date: at or after the end of the day, hour, minute or second of the value. |
 | `IsEmpty` | The field is null or an empty string. |
 | `IsNotEmpty` | The field is neither null nor an empty string. |
+| `StartsWith` | Text starts with the value. Like `FilterOperator.Contains`, in memory it ignores case and accents (invariant culture), and on a database it follows the provider's translation of `String.StartsWith` (a `LIKE 'value%'` with `%` and `_` escaped, which an index on the column can serve). Text filters allow it only when `DataListFilter.WithOperators` names it. |
+| `EndsWith` | Text ends with the value. Like `FilterOperator.Contains`, in memory it ignores case and accents (invariant culture), and on a database it follows the provider's translation of `String.EndsWith` (a `LIKE '%value'` with `%` and `_` escaped). Text filters allow it only when `DataListFilter.WithOperators` names it. |
 
 ### Delegates
 
