@@ -53,11 +53,13 @@ The CI of this repository builds `Klyroo.Query.Core` with the AOT and trimming a
 
 ## NativeAOT
 
-`Klyroo.Query.Core` sets `IsAotCompatible`. To check a real image, a console app that referenced only `Klyroo.Query.Core` was published with `PublishAot` for linux-x64 (.NET 11) and run. It declared a schema with a collection field and a query-only filter, ran `ExecuteInMemory` with search, filters, facets and cursor paging, round-tripped a state through `DataListStateQuery`, and serialized a request with `DataListJsonContext`. It published without warnings and gave the same results as on CoreCLR. [`examples/AotQueryExample`](../examples/AotQueryExample/Program.cs) is a minimal version of that app; add `<PublishAot>true</PublishAot>` to its project to publish it:
+`Klyroo.Query.Core` sets `IsAotCompatible`. To check a real image, a console app that referenced only `Klyroo.Query.Core` was published with `PublishAot` for linux-x64 (.NET 11) and run. It declared a schema with a collection field and a query-only filter, ran `ExecuteInMemory` with search, filters, facets and cursor paging, round-tripped a state through `DataListStateQuery`, and serialized a request with `DataListJsonContext`. It published without warnings and gave the same results as on CoreCLR. [`examples/AotQueryExample`](../examples/AotQueryExample/Program.cs) is a smaller version of that app that checks its own results and exits with 1 when one is wrong: fields of an `int`, an enum, a `DateOnly` and a `TimeOnly`, option, number and date filters, facets of the enum and the time, `startsWith` and `endsWith` text filters, a cursor walk sorted by the time and the date forward and backward, an offset page without the count, the JSON Schema and OpenAPI parameters of `DataListSchemaExport`, a state through `DataListStateQuery` and a request through `DataListJsonContext`. Add `<PublishAot>true</PublishAot>` to its project to publish it:
 
 ```bash
 dotnet publish -c Release -r linux-x64
 ```
+
+The native toolchain is clang by default; on a machine with gcc only, add `-p:CppCompilerAndLinker=gcc`. The example published that way on .NET 11.0.1 without warnings and every check passed.
 
 What is not covered:
 

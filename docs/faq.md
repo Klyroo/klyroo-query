@@ -74,7 +74,7 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 **Cause.** An offset result has a total, and `ToResult` does not run queries: you count `DataListQuery.Matching` and pass the count.
 
-**Fix.** Count `query.Matching` (when `query.WantsTotal`, which is always true for offset and unpaged requests) and pass it as `totalCount`.
+**Fix.** Count `query.Matching` (when `query.WantsTotal`, which is true for unpaged requests and for offset requests unless they set `Count = false`) and pass it as `totalCount`. A list that needs no page count can page with `new DataListPaging.Offset(skip, take) { Count = false }`: no count runs and the result says `HasNextPage` instead.
 
 ### A cursor is made from the sort values of the last row
 
@@ -94,7 +94,7 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 ### The same cursor returns an empty page
 
-**Symptom.** A page loaded with a stored cursor is empty and has no `NextCursor`.
+**Symptom.** A page loaded with a stored cursor (`After` or `Before`) is empty and has no `NextCursor` or `PreviousCursor`.
 
 **Cause.** A cursor that does not decode, or that was made for another sort, ends the walk. Restarting at the first page instead would make an infinite scroll loop on the same rows forever. A cursor encodes the sort it was made for, so it cannot be reused after the sort changes.
 
@@ -112,7 +112,7 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 **Symptom.** Searching `ALICE` finds `Alice` with `ExecuteInMemory` but not through `Apply` on SQLite.
 
-**Cause.** In memory, `contains` and the search ignore case and accents. On a database the applier emits a plain `Contains` and the database decides: the collation of the column, and what the provider translates `Contains` to. On EF Core 10.0.15 with SQLite it is case sensitive.
+**Cause.** In memory, `contains`, `startsWith`, `endsWith` and the search ignore case and accents. On a database the applier emits a plain `Contains`, `StartsWith` or `EndsWith` and the database decides: the collation of the column, and what the provider translates them to. On EF Core 10 and 11 with SQLite `Contains` is case sensitive, and `StartsWith` and `EndsWith` (a `LIKE`) ignore the case of ASCII letters but not accents.
 
 **Fix.** Use a column type or collation your provider honors for case-insensitive search, or accept that a search is as case-sensitive as your database. Do not compare `ExecuteInMemory` results and database results for text and expect them to match.
 

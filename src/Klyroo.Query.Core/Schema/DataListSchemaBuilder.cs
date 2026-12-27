@@ -31,6 +31,7 @@ public sealed class DataListSchemaBuilder<T>
     private int _maxFilterRules = 100;
     private int _maxListValues = 500;
     private int _maxFacetBuckets = 1000;
+    private int _maxSearchLength = 512;
     private int _defaultPageSize = 50;
     private DataListLayout _layout = DataListLayout.Table;
 
@@ -171,6 +172,14 @@ public sealed class DataListSchemaBuilder<T>
         return this;
     }
 
+    /// <summary>The longest search, <c>contains</c>, <c>startsWith</c> or <c>endsWith</c> value and facet search a sanitized request keeps (512 characters by default); a longer text is cut. See <see cref="DataListSchema.MaxSearchLength"/>.</summary>
+    public DataListSchemaBuilder<T> MaxSearchLength(int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(length, 1);
+        _maxSearchLength = length;
+        return this;
+    }
+
     /// <summary>The page size when none is given (50 by default, never above the maximum).</summary>
     public DataListSchemaBuilder<T> DefaultPageSize(int size)
     {
@@ -250,6 +259,7 @@ public sealed class DataListSchemaBuilder<T>
         schema.MaxFilterRules = _maxFilterRules;
         schema.MaxListValues = _maxListValues;
         schema.MaxFacetBuckets = _maxFacetBuckets;
+        schema.MaxSearchLength = _maxSearchLength;
         return schema;
     }
 

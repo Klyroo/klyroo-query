@@ -16,10 +16,10 @@ You describe a row type once, with a schema built from lambda expressions. A req
 
 A list endpoint or a list page needs the same plumbing every time: parse what the client asked for, refuse what it should not ask for, turn it into a query, page it and count it. Klyroo.Query gives you that plumbing once, from a schema, whether the caller is an API client, a background job or a Blazor component:
 
-- **Clients cannot widen a query.** `Sanitize` drops unknown keys, operators a filter does not allow, malformed values and oversized pages, and bounds the number of rules, list values and nested groups, so an endpoint that accepts filters from the outside only runs the filters your schema declares. `ExecuteInMemory` and `Apply` call it too.
+- **Clients cannot widen a query.** `Sanitize` drops unknown keys, operators a filter does not allow, malformed values and oversized pages, and bounds the number of rules, list values and nested groups and the length of a search, so an endpoint that accepts filters from the outside only runs the filters your schema declares. `ExecuteInMemory` and `Apply` call it too. An endpoint passes `DataListPagingPolicy.RequirePage` so that a request without paging gets a page, not the whole table.
 - **The request is already a wire format.** `DataListRequest` and `DataListResult<T>` serialize with System.Text.Json through the source-generated `DataListJsonContext`, so a minimal API can take a request as a POST body, and a GET endpoint can read the URL a Blazor list writes with `DataListStateQuery.FromQuery`.
 - **One request, in memory or in SQL.** `ExecuteInMemory` and the `IQueryable` applier build their predicates from the same definition of each operator, so a schema you test against a list behaves the same on EF Core, apart from the differences the docs list (text case, text sort order and a few provider limits).
-- **Paging that holds when rows change.** Keyset cursor paging sorts nulls last and breaks ties on the row key, so rows added between two page loads never make a page repeat or skip a row, and a cursor that does not decode ends the walk with an empty page instead of an error.
+- **Paging that holds when rows change.** Keyset cursor paging sorts nulls last and breaks ties on the row key, so rows added between two page loads never make a page repeat or skip a row, it walks backward as well as forward (`Before`, `PreviousCursor`), and a cursor that does not decode ends the walk with an empty page instead of an error.
 - **Facet counts come with the page.** A request can ask for option counts per filter, with or without the facet's own filter applied (`FacetMode.ExcludeSelf` or `IncludeSelf`), and `FacetQueries` turns them into queries a database provider runs.
 - **The URL is the state in Blazor.** `QueryState` binds query keys to typed values and records, so Back, a bookmarked link and a page rendered without interactivity show the same list, and a hand-edited URL falls back to the defaults instead of throwing.
 
@@ -30,7 +30,9 @@ The [playground](https://klyroo.xyz/playground/query/) builds a `DataListRequest
 | You want | Start with |
 | :--- | :--- |
 | An HTTP endpoint that takes search, filters, sort and paging from any client | [Answer requests from an API endpoint](docs/guides.md#answer-requests-from-an-api-endpoint) |
+| OpenAPI or JSON Schema documentation of the fields a client may sort and filter on | [Describe the query parameters in OpenAPI](docs/guides.md#describe-the-query-parameters-in-openapi) |
 | A filtered, paged list read from a database through EF Core, with facet counts | [Run a request on EF Core](docs/guides.md#run-a-request-on-ef-core) |
+| Previous and next pages over a large table, without a count query | [Page without counting the rows](docs/guides.md#page-without-counting-the-rows) |
 | Search and filters over rows you already hold in memory | [Run a request in memory](docs/guides.md#run-a-request-in-memory) |
 | A Blazor page whose search, page and filters live in the URL | [Bind several query keys to one record](docs/guides.md#bind-several-query-keys-to-one-record) |
 | A list that changes its state with plain links, without interactivity | [Link to a state in static server rendering](docs/guides.md#link-to-a-state-in-static-server-rendering) |
@@ -41,9 +43,10 @@ The [playground](https://klyroo.xyz/playground/query/) builds a `DataListRequest
 ## Features
 
 - **Typed schema**: declare sortable fields, filters, search fields, collection fields and defaults with expressions such as `c => c.Country!.Name`, so there are no field names to mistype and nothing reflects over strings.
-- **Filter tree**: five filter kinds (text, option, boolean, number, date), 13 operators, nested AND/OR groups, and an include-empty flag on a rule.
+- **Filter tree**: five filter kinds (text, option, boolean, number, date), 15 operators (with `startsWith` and `endsWith` for text, which translate to an index-friendly `LIKE`), nested AND/OR groups, and an include-empty flag on a rule.
 - **One request, several backends**: `ExecuteInMemory` runs a request over a collection, and `Apply` turns the same request into `IQueryable` operators that EF Core translates to SQL.
-- **Paging and facets**: offset paging, keyset cursor paging with a stable sort (nulls last, row key as the tie-break), and option counts per filter.
+- **Paging and facets**: offset paging, with or without the count query, keyset cursor paging forward and backward with a stable sort (nulls last, row key as the tie-break), and option counts per filter.
+- **API description**: `ToJsonSchema` and `ToOpenApiParameters` describe the sortable and filterable fields, their types and operators, and the URL keys, as JSON Schema and OpenAPI parameter objects, without an OpenAPI dependency.
 - **Request validation**: `Sanitize` drops unknown keys, operators the filter does not allow, malformed values and oversized pages before a request reaches your data.
 - **URL codecs**: `DataListStateQuery` writes a list state as query keys (`q`, `p`, `s`, `f.status`) and reads it back without throwing, and `QueryCodecs` converts single values.
 - **URL state for Blazor**: `QueryState` binds query keys to typed values and records, with history control and links that work in static server rendering.

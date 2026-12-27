@@ -23,19 +23,21 @@ public sealed class DataListQuery<T>
     public IQueryable<T> Matching { get; }
 
     /// <summary>
-    /// The page: <see cref="Matching"/> sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging it holds one
-    /// row more than the page size, which <see cref="QueryableDataList"/>.ToResult uses to know that a next page exists and removes.
+    /// The page: <see cref="Matching"/> sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging, and with offset paging
+    /// without a count (<see cref="DataListPaging.Offset.Count"/> <see langword="false"/>), it holds one row more than the page size, which
+    /// <see cref="QueryableDataList"/>.ToResult uses to know that a next page exists and removes.
     /// </summary>
     public IQueryable<T> Page { get; }
 
     /// <summary>
     /// <see cref="Page"/> with each row's sort values and key read by the database next to it (<see cref="DataListRow{T}"/>). Load this one for cursor paging: the
-    /// next cursor is made from these values, not from the loaded entity, so a sort on <c>e.Department.Name</c> needs no <c>Include</c> and a projected row type needs
-    /// nothing special. For offset paging or no paging, <see cref="Page"/> is enough.
+    /// cursors are made from these values, not from the loaded entity, so a sort on <c>e.Department.Name</c> needs no <c>Include</c> and a projected row type needs
+    /// nothing special. For offset paging or no paging, <see cref="Page"/> is enough. A backward cursor page (<see cref="DataListPaging.Cursor.Before"/>,
+    /// <see cref="DataListPaging.Cursor.FromEnd"/>) is read in the reverse order of the sort; <see cref="QueryableDataList"/>.ToResult puts it back in order.
     /// </summary>
     public IQueryable<DataListRow<T>> Rows { get; }
 
-    /// <summary>Whether the result carries a total: always for offset and no paging, for a cursor only when the request asked (<c>Count</c>). Count <see cref="Matching"/> only then.</summary>
+    /// <summary>Whether the result carries a total: always without paging, for offset and cursor paging when the request asked (<c>Count</c>, which offset paging sets by default). Count <see cref="Matching"/> only then: otherwise no <c>COUNT</c> query needs to run.</summary>
     public bool WantsTotal { get; }
 
     /// <summary>Splits the query into its two parts: <c>var (matching, page) = schema.Apply(...)</c>.</summary>
@@ -135,7 +137,9 @@ public static class QueryableDataList
     /// Builds the queries of a request. The request is first passed through <see cref="DataListSchema.Sanitize(DataListRequest)"/>, and query-only filters
     /// are skipped (read them with <see cref="DataListSchema.QueryFilterRules"/> and apply them to <paramref name="source"/> before this call).
     /// Rows are ordered by the sort (the schema default when the request has none), nulls last in both directions, then by the row key when the schema has
-    /// one, so that pages never repeat or skip a row. Cursor paging is a keyset <c>WHERE</c> over the sort values and the row key.
+    /// one, so that pages never repeat or skip a row. Cursor paging is a keyset <c>WHERE</c> over the sort values and the row key. Without a row key, rows that
+    /// tie on the sort (or every row, when there is no sort) come in an order the database chooses, which can change between two queries, so offset pages can
+    /// repeat or skip them: declare <c>RowKey</c> for a list read from a database.
     /// </summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="schema">The schema of the rows.</param>
@@ -162,8 +166,9 @@ public static class QueryableDataList
             {
                 var page = Order(schema, matching, sortFields);
                 page = Skip(page, offset.Skip);
-                page = Take(page, offset.Take);
-                return new DataListQuery<T>(matching, page, ToRows(schema, page, sortFields), wantsTotal: true);
+                // without a count, one row more tells whether a next page exists
+                page = Take(page, offset.Count ? offset.Take : offset.Take + 1);
+                return new DataListQuery<T>(matching, page, ToRows(schema, page, sortFields), wantsTotal: offset.Count);
             }
             case DataListPaging.Cursor cursor:
                 return ApplyCursor(schema, matching, sortFields, cursor);
@@ -207,9 +212,10 @@ public static class QueryableDataList
 
     /// <summary>
     /// The <see cref="DataListResult{T}"/> of an offset or unpaged request from what the caller loaded: the rows of <see cref="DataListQuery{T}.Page"/>, the count of
-    /// <see cref="DataListQuery{T}.Matching"/> and the facets (<see cref="DataListFacetQuery{T}.ToResult"/>).
+    /// <see cref="DataListQuery{T}.Matching"/> and the facets (<see cref="DataListFacetQuery{T}.ToResult"/>). Without a count
+    /// (<see cref="DataListPaging.Offset.Count"/> <see langword="false"/>) the extra row of the page is removed and sets <see cref="DataListResult{T}.HasNextPage"/>.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The request pages by cursor: load <see cref="DataListQuery{T}.Rows"/> and use the overload that takes them, because the cursor needs the sort values the database computed.</exception>
+    /// <exception cref="InvalidOperationException">The request pages by cursor: load <see cref="DataListQuery{T}.Rows"/> and use the overload that takes them, because the cursor needs the sort values the database computed. Or it pages by offset with a count and <paramref name="totalCount"/> is <see langword="null"/>.</exception>
     public static DataListResult<T> ToResult<T>(
         this DataListSchema<T> schema,
         DataListRequest request,
@@ -226,15 +232,15 @@ public static class QueryableDataList
         {
             DataListPaging.Cursor => throw new InvalidOperationException(
                 "A cursor is made from the sort values of the last row, which the database computes: load DataListQuery.Rows and pass those rows to ToResult."),
-            DataListPaging.Offset when totalCount is null => throw MissingTotal(),
-            DataListPaging.Offset => new DataListResult<T>(pageRows, totalCount, null, facets),
+            DataListPaging.Offset offset => OffsetResult(pageRows, offset, totalCount, facets),
             _ => new DataListResult<T>(pageRows, totalCount ?? pageRows.Count, null, facets),
         };
     }
 
     /// <summary>
-    /// The <see cref="DataListResult{T}"/> of any request from the rows of <see cref="DataListQuery{T}.Rows"/>. With cursor paging the extra row is removed and
-    /// <see cref="DataListResult{T}.NextCursor"/> is made from the sort values and the key that the database returned for the last row of the page.
+    /// The <see cref="DataListResult{T}"/> of any request from the rows of <see cref="DataListQuery{T}.Rows"/>. With cursor paging the extra row is removed, the
+    /// rows of a backward page are put back in the order of the sort, and <see cref="DataListResult{T}.NextCursor"/> and
+    /// <see cref="DataListResult{T}.PreviousCursor"/> are made from the sort values and the key that the database returned for the last and the first row of the page.
     /// </summary>
     /// <param name="schema">The schema of the rows.</param>
     /// <param name="request">The request that was applied.</param>
@@ -256,28 +262,49 @@ public static class QueryableDataList
         if (clean.Paging is not DataListPaging.Cursor cursor)
         {
             var items = rows.Select(r => r.Item).ToList();
-            if (clean.Paging is DataListPaging.Offset && totalCount is null) throw MissingTotal();
-            return clean.Paging is DataListPaging.Offset
-                ? new DataListResult<T>(items, totalCount, null, facets)
+            return clean.Paging is DataListPaging.Offset offset
+                ? OffsetResult(items, offset, totalCount, facets)
                 : new DataListResult<T>(items, totalCount ?? items.Count, null, facets);
         }
 
         var sort = clean.Sort.Count > 0 ? clean.Sort : schema.DefaultSort;
         var total = cursor.Count ? totalCount : null;
-        if (rows.Count <= cursor.Take) return new DataListResult<T>([.. rows.Select(r => r.Item)], total, null, facets);
+        var signature = CursorPaging.Signature(sort);
+        // the query read one row more than the page: it exists when rows remain on the side the walk goes to
+        var more = rows.Count > cursor.Take;
         var page = rows.Take(cursor.Take).ToList();
-        var last = page[^1];
-        var next = DataListCursor.Encode(
-            CursorPaging.Signature(sort),
-            TextConvert.Format(last.Key) ?? "",
-            [.. last.SortValues.Select(CursorValue.Format)]);
-        return new DataListResult<T>([.. page.Select(r => r.Item)], total, next, facets);
+        // a backward page was read in the reverse order of the sort, from the cursor towards the start
+        var backward = cursor.IsBackward;
+        if (backward) page.Reverse();
+
+        string? next = null, previous = null;
+        if (page.Count > 0)
+        {
+            string Encode(DataListRow<T> row) => DataListCursor.Encode(signature, TextConvert.Format(row.Key) ?? "", [.. row.SortValues.Select(CursorValue.Format)]);
+            // a cursor towards the side the walk goes to when rows remain there, and towards the side it came from when it started at a cursor (an
+            // undecodable one gave an empty page)
+            if (backward ? more : !string.IsNullOrEmpty(cursor.After)) previous = Encode(page[0]);
+            if (backward ? !string.IsNullOrEmpty(cursor.Before) : more) next = Encode(page[^1]);
+        }
+        return new DataListResult<T>([.. page.Select(r => r.Item)], total, next, facets) { PreviousCursor = previous };
     }
 
     // ---- internals
 
     private static InvalidOperationException MissingTotal() =>
-        new("An offset result carries the total count: count DataListQuery.Matching (DataListQuery.WantsTotal is true) and pass it as totalCount.");
+        new("An offset result carries the total count: count DataListQuery.Matching (DataListQuery.WantsTotal is true) and pass it as totalCount, or page with Offset { Count = false } to skip the count.");
+
+    private static DataListResult<T> OffsetResult<T>(IReadOnlyList<T> rows, DataListPaging.Offset offset, int? totalCount, IReadOnlyList<DataListFacetResult>? facets)
+    {
+        if (offset.Count)
+        {
+            if (totalCount is null) throw MissingTotal();
+            return new DataListResult<T>(rows, totalCount, null, facets) { HasNextPage = (long)offset.Skip + rows.Count < totalCount, HasPreviousPage = offset.Skip > 0 };
+        }
+        // the page query read one row more than the page: it exists when a next page does
+        var more = rows.Count > offset.Take;
+        return new DataListResult<T>(more ? [.. rows.Take(offset.Take)] : rows, totalCount, null, facets) { HasNextPage = more, HasPreviousPage = offset.Skip > 0 };
+    }
 
     private static void RejectInMemory<T>(IQueryable<T> source)
     {
@@ -295,7 +322,8 @@ public static class QueryableDataList
     private static DataListField<T> ResolveSort<T>(DataListSchema<T> schema, string key) =>
         schema.TryGetField(key, out var field) ? field : throw new InvalidOperationException($"The sort key '{key}' is not a field of the schema.");
 
-    private static IQueryable<T> Order<T>(DataListSchema<T> schema, IQueryable<T> rows, List<(DataListField<T> Field, DataListSort Rule)> sort)
+    /// <summary>The order of the sort, nulls last, then the row key; <paramref name="reverse"/> turns all of it around (a backward cursor page is read from its end).</summary>
+    private static IQueryable<T> Order<T>(DataListSchema<T> schema, IQueryable<T> rows, List<(DataListField<T> Field, DataListSort Rule)> sort, bool reverse = false)
     {
         var ordered = rows;
         var first = true;
@@ -308,16 +336,16 @@ public static class QueryableDataList
             {
                 var flag = Expression.Condition(
                     Expression.Equal(value, Expression.Constant(null, value.Type)), Expression.Constant(1), Expression.Constant(0));
-                ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(flag, p), descending: false, first);
+                ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(flag, p), descending: reverse, first);
                 first = false;
             }
-            ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(value, p), rule.Descending, first);
+            ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(value, p), rule.Descending != reverse, first);
             first = false;
         }
         if (schema.RowKeyAccessor is { } key)
         {
             var p = Expression.Parameter(typeof(T), "e");
-            ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(key.Bind(p, nullSafe: false), p), descending: false, first);
+            ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(key.Bind(p, nullSafe: false), p), descending: reverse, first);
         }
         return ordered;
     }
@@ -357,21 +385,23 @@ public static class QueryableDataList
 
         var signature = CursorPaging.Signature(sort.Select(s => s.Rule).ToList());
         var rows = matching;
-        if (!string.IsNullOrEmpty(cursor.After))
+        foreach (var (text, forward) in new[] { (cursor.After, true), (cursor.Before, false) })
         {
+            if (string.IsNullOrEmpty(text)) continue;
             // A cursor that does not decode, or was made for another sort, ends the walk (an empty page), like the in-memory executor.
-            if (!DataListCursor.TryDecode(cursor.After, signature, sort.Count, out var afterKeyText, out var afterValues)
-                || !CursorPaging.TryParse(sort.Select(s => s.Field).ToList(), afterValues, out var parsed)
-                || !TextConvert.TryParse(afterKeyText, keyAccessor.UnderlyingType, out var afterKey))
+            if (!DataListCursor.TryDecode(text, signature, sort.Count, out var keyText, out var texts)
+                || !CursorPaging.TryParse(sort.Select(s => s.Field).ToList(), texts, out var parsed)
+                || !TextConvert.TryParse(keyText, keyAccessor.UnderlyingType, out var key))
             {
                 var none = Take(matching, 0);
                 return new DataListQuery<T>(matching, none, ToRows(schema, none, sort), cursor.Count);
             }
 
             var p = Expression.Parameter(typeof(T), "e");
-            rows = rows.Where(Expression.Lambda<Func<T, bool>>(QueryableBuilder.After(p, sort, parsed, keyAccessor, afterKey), p));
+            rows = rows.Where(Expression.Lambda<Func<T, bool>>(QueryableBuilder.Beyond(p, sort, parsed, keyAccessor, key, forward), p));
         }
-        var page = Take(Order(schema, rows, sort), cursor.Take + 1);
+        // A backward page is the first rows of the reverse order: the ones closest to Before, or to the end of the list. ToResult puts them back in order.
+        var page = Take(Order(schema, rows, sort, reverse: cursor.IsBackward), cursor.Take + 1);
         return new DataListQuery<T>(matching, page, ToRows(schema, page, sort), cursor.Count);
     }
 }
@@ -382,15 +412,21 @@ internal static class CursorPaging
     public static string Signature(IReadOnlyList<DataListSort> sort) =>
         string.Join('|', sort.Select(s => s.Descending ? "-" + s.Key : s.Key));
 
+    // Sanitize keeps such a key, because offset paging sorts by it: the message names the key and the ways out.
+    public static string NotCarried(string key, Type type) =>
+        $"The sort field '{key}' ({type.Name}) cannot be carried by a cursor, which holds text, numbers, dates, times, enums, booleans and GUIDs. "
+        + $"Page this request by offset, sort it by another field, or keep '{key}' out of the sorts a client may choose when the list pages by cursor.";
+
     public static void Validate<T>(List<DataListField<T>> sortFields, FieldAccessor key)
     {
         foreach (var field in sortFields)
         {
             var type = field.Accessor.UnderlyingType;
             if (!TextConvert.IsSupported(type))
-                throw new InvalidOperationException($"The sort field '{field.Key}' ({type.Name}) cannot be carried by a cursor.");
+                throw new InvalidOperationException(NotCarried(field.Key, type));
             if (type == typeof(Guid))
-                throw new InvalidOperationException($"The sort field '{field.Key}' is a Guid: databases order Guids in their own way, so a keyset cursor cannot be built on it. Sort by another field.");
+                throw new InvalidOperationException(
+                    $"The sort field '{field.Key}' is a Guid: databases order Guids in their own way, so a keyset cursor cannot be built on it. Page this request by offset or sort it by another field.");
         }
         if (!TextConvert.IsSupported(key.UnderlyingType))
             throw new InvalidOperationException($"The row key ({key.UnderlyingType.Name}) cannot be carried by a cursor.");
@@ -429,15 +465,15 @@ internal static class QueryableBuilder
     private static readonly MethodInfo EnumerableDistinctDef = Def((Func<IEnumerable<int>, IEnumerable<int>>)Enumerable.Distinct);
     private static readonly MethodInfo StringCompare = typeof(string).GetMethod(nameof(string.Compare), [typeof(string), typeof(string)])!;
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is inferred from the field types of the application's own lambdas; see the README on runtimes.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is inferred from the field types of the application's own lambdas; see docs/platforms.md on runtimes.")]
     public static LambdaExpression Lambda(Expression body, params ParameterExpression[] parameters) => Expression.Lambda(body, parameters);
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is built from the row and element types of the application's own lambdas; see the README on runtimes.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is built from the row and element types of the application's own lambdas; see docs/platforms.md on runtimes.")]
     private static LambdaExpression LambdaOf(Type delegateType, Expression body, params ParameterExpression[] parameters) => Expression.Lambda(delegateType, body, parameters);
 
     private static MethodInfo Def(Delegate method) => method.Method.GetGenericMethodDefinition();
 
-    private const string Justification = "The key and element types are those of fields the application declared in its own lambdas, so the instantiations exist for its expressions already. Expression trees and IQueryable providers need a runtime that builds generic instantiations (CoreCLR, Mono); documented in the README.";
+    private const string Justification = "The key and element types are those of fields the application declared in its own lambdas, so the instantiations exist for its expressions already. Expression trees and IQueryable providers need a runtime that builds generic instantiations (CoreCLR, Mono); documented in docs/platforms.md.";
 
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = Justification)]
     [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = Justification)]
@@ -465,15 +501,17 @@ internal static class QueryableBuilder
     // ---- keyset
 
     /// <summary>
-    /// The rows that sort strictly after the cursor: for some sort field i, all the fields before it equal the cursor's and field i comes after (nulls
-    /// last, so a null is after every value and nothing is after a null), or all fields are equal and the row key is greater.
+    /// The rows that sort strictly after the cursor (<paramref name="after"/>) or strictly before it. After: for some sort field i, all the fields before it
+    /// equal the cursor's and field i comes after (nulls last, so a null is after every value and nothing is after a null), or all fields are equal and the
+    /// row key is greater. Before is the mirror: field i comes before (every value is before a null, and a null is before nothing), or the key is smaller.
     /// </summary>
-    public static Expression After<T>(
+    public static Expression Beyond<T>(
         ParameterExpression p,
         List<(DataListField<T> Field, DataListSort Rule)> sort,
         object?[] values,
         FieldAccessor key,
-        object? keyValue)
+        object? keyValue,
+        bool after)
     {
         Expression? result = null;
         Expression? equalSoFar = null;
@@ -481,22 +519,24 @@ internal static class QueryableBuilder
         {
             var accessor = sort[i].Field.Accessor;
             var value = accessor.Bind(p, nullSafe: false);
+            var isNull = Expression.Equal(value, Expression.Constant(null, value.Type));
             var cursorValue = values[i];
-            if (cursorValue is not null)
+            // "later" in the direction of the sort: greater when ascending, smaller when descending
+            var later = after != sort[i].Rule.Descending;
+            Expression? beyond = (cursorValue, after) switch
             {
-                var after = Expression.OrElse(
-                    Expression.Equal(value, Expression.Constant(null, value.Type)),
-                    Relational(value, cursorValue, accessor, greater: !sort[i].Rule.Descending));
-                result = FilterExpressions.Or(result, FilterExpressions.And(equalSoFar, after));
-            }
-            var equal = cursorValue is null
-                ? Expression.Equal(value, Expression.Constant(null, value.Type))
-                : Expression.Equal(value, FilterExpressions.Param(cursorValue, accessor.LiftedType));
+                (null, true) => null,
+                (null, false) => Expression.Not(isNull),
+                (_, true) => Expression.OrElse(isNull, Relational(value, cursorValue, accessor, greater: later)),
+                (_, false) => Expression.AndAlso(Expression.Not(isNull), Relational(value, cursorValue, accessor, greater: later)),
+            };
+            if (beyond is not null) result = FilterExpressions.Or(result, FilterExpressions.And(equalSoFar, beyond));
+            var equal = cursorValue is null ? isNull : Expression.Equal(value, FilterExpressions.Param(cursorValue, accessor.LiftedType));
             equalSoFar = FilterExpressions.And(equalSoFar, equal);
         }
         var keyExpression = key.Bind(p, nullSafe: false);
-        var keyAfter = Relational(keyExpression, keyValue!, key, greater: true);
-        return FilterExpressions.Or(result, FilterExpressions.And(equalSoFar, keyAfter))!;
+        var keyBeyond = Relational(keyExpression, keyValue!, key, greater: after);
+        return FilterExpressions.Or(result, FilterExpressions.And(equalSoFar, keyBeyond))!;
     }
 
     /// <summary><c>value &gt; bound</c> or <c>value &lt; bound</c> for the type of the field; operators the type lacks (text, bool, enum) are spelled in a way providers translate.</summary>

@@ -20,6 +20,10 @@ internal static class TextFold
 
     public static bool Contains(string haystack, string needle) =>
         CultureInfo.InvariantCulture.CompareInfo.IndexOf(haystack, needle, Options) >= 0;
+
+    public static bool StartsWith(string text, string prefix) => CultureInfo.InvariantCulture.CompareInfo.IsPrefix(text, prefix, Options);
+
+    public static bool EndsWith(string text, string suffix) => CultureInfo.InvariantCulture.CompareInfo.IsSuffix(text, suffix, Options);
 }
 
 /// <summary>
@@ -37,6 +41,10 @@ internal static class TextFold
 internal static class FilterExpressions
 {
     private static readonly MethodInfo StringContains = typeof(string).GetMethod(nameof(string.Contains), [typeof(string)])!;
+    private static readonly MethodInfo StringStartsWith = typeof(string).GetMethod(nameof(string.StartsWith), [typeof(string)])!;
+    private static readonly MethodInfo StringEndsWith = typeof(string).GetMethod(nameof(string.EndsWith), [typeof(string)])!;
+    private static readonly MethodInfo FoldStartsWith = typeof(TextFold).GetMethod(nameof(TextFold.StartsWith))!;
+    private static readonly MethodInfo FoldEndsWith = typeof(TextFold).GetMethod(nameof(TextFold.EndsWith))!;
     private static readonly MethodInfo IndexOf = typeof(CompareInfo).GetMethod(nameof(CompareInfo.IndexOf), [typeof(string), typeof(string), typeof(CompareOptions)])!;
     private static readonly MethodInfo ContainsDefinition = ((Func<IEnumerable<int>, int, bool>)Enumerable.Contains).Method.GetGenericMethodDefinition();
 
@@ -144,9 +152,27 @@ internal static class FilterExpressions
         return Expression.AndAlso(notNull, contains);
     }
 
-    private static Expression TextRule(Expression v, FilterOperator op, FilterValue.Text value, bool inMemory) => op == FilterOperator.Contains
-        ? ContainsText(v, value.Value, inMemory)
-        : Expression.Equal(v, Param(value.Value, typeof(string)));
+    /// <summary>
+    /// <c>startsWith</c> and <c>endsWith</c>: in memory the same folding as <c>contains</c> (case and accents ignored, invariant culture); for a provider plain
+    /// <see cref="string.StartsWith(string)"/> and <see cref="string.EndsWith(string)"/> with the value as a parameter, which EF Core translates to a <c>LIKE</c>
+    /// whose <c>%</c>, <c>_</c> and escape characters it escapes itself (no pattern is ever built from the value here).
+    /// </summary>
+    private static Expression AffixText(Expression v, string affix, bool prefix, bool inMemory)
+    {
+        var notNull = Expression.NotEqual(v, Expression.Constant(null, typeof(string)));
+        Expression test = inMemory
+            ? Expression.Call(prefix ? FoldStartsWith : FoldEndsWith, v, Param(affix, typeof(string)))
+            : Expression.Call(v, prefix ? StringStartsWith : StringEndsWith, Param(affix, typeof(string)));
+        return Expression.AndAlso(notNull, test);
+    }
+
+    private static Expression TextRule(Expression v, FilterOperator op, FilterValue.Text value, bool inMemory) => op switch
+    {
+        FilterOperator.Contains => ContainsText(v, value.Value, inMemory),
+        FilterOperator.StartsWith => AffixText(v, value.Value, prefix: true, inMemory),
+        FilterOperator.EndsWith => AffixText(v, value.Value, prefix: false, inMemory),
+        _ => Expression.Equal(v, Param(value.Value, typeof(string))),
+    };
 
     // ---- option
 
@@ -192,7 +218,7 @@ internal static class FilterExpressions
     /// <summary>The decimal without trailing zeros, so that equal numbers format the same.</summary>
     internal static decimal Normalize(decimal value) => value / 1.000000000000000000000000000000000m;
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The array and generic Enumerable.Contains instantiation use the value type of a field the application declared in its own lambda; that instantiation is what the application's expressions already need. Documented in the README: expression-based schemas need a runtime that can build generic instantiations (CoreCLR, Mono JIT or interpreter), not NativeAOT-only.")]
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only the IQueryable applier builds this array (in memory an option list is a chain of equalities). The array and the Enumerable.Contains instantiation use the value type of a field the application declared in its own lambda. docs/platforms.md documents the applier as a CoreCLR and Mono feature; the in-memory executor is the part verified under NativeAOT.")]
     [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "Same instantiation over a type of the application's own lambda, kept by that lambda.")]
     private static Expression InList(Expression v, Type liftedType, List<object?> values)
     {

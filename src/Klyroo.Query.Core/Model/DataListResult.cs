@@ -45,7 +45,7 @@ public sealed record DataListFacetResult
 /// <typeparam name="T">The row type.</typeparam>
 /// <param name="Items">The rows of the page.</param>
 /// <param name="TotalCount">Rows matching the filter and search across all pages; <see langword="null"/> when not computed.</param>
-/// <param name="NextCursor">The cursor of the next page, or <see langword="null"/> after the last one (cursor paging only).</param>
+/// <param name="NextCursor">The cursor of the last row of the page, for the page after it, or <see langword="null"/> when no row comes after (cursor paging only). A backward page has one when it was loaded before a cursor.</param>
 /// <param name="Facets">The requested facet counts.</param>
 public sealed record DataListResult<T>(
     IReadOnlyList<T> Items,
@@ -53,14 +53,47 @@ public sealed record DataListResult<T>(
     string? NextCursor = null,
     IReadOnlyList<DataListFacetResult>? Facets = null)
 {
+    private readonly bool _hasNextPage;
+
+    /// <summary>
+    /// Whether rows follow this page. Offset paging: rows exist after <c>Skip + Items.Count</c> (from the total, or from the extra row read when the request
+    /// set <see cref="DataListPaging.Offset.Count"/> to <see langword="false"/>). Cursor paging: <see cref="NextCursor"/> is set, which this property always
+    /// reports. <see langword="false"/> without paging.
+    /// </summary>
+    public bool HasNextPage
+    {
+        get => _hasNextPage || NextCursor is not null;
+        init => _hasNextPage = value;
+    }
+
+    private readonly bool _hasPreviousPage;
+
+    /// <summary>
+    /// The cursor of the first row of the page, for the page before it (<c>DataListPaging.Cursor.Backward(PreviousCursor, take)</c>), or <see langword="null"/>
+    /// when no row comes before (cursor paging only). A forward page has one when it was loaded after a cursor; a backward page when rows remain before it.
+    /// </summary>
+    public string? PreviousCursor { get; init; }
+
+    /// <summary>
+    /// Whether rows come before this page. Offset paging: <see cref="DataListPaging.Offset.Skip"/> is above 0. Cursor paging: <see cref="PreviousCursor"/> is set,
+    /// which this property always reports. <see langword="false"/> without paging.
+    /// </summary>
+    public bool HasPreviousPage
+    {
+        get => _hasPreviousPage || PreviousCursor is not null;
+        init => _hasPreviousPage = value;
+    }
+
     /// <summary>Value equality: the items are compared one by one with their own equality, like the other lists of the model.</summary>
     public bool Equals(DataListResult<T>? other) =>
-        other is not null && TotalCount == other.TotalCount && NextCursor == other.NextCursor
+        other is not null && TotalCount == other.TotalCount && NextCursor == other.NextCursor && PreviousCursor == other.PreviousCursor
+        && HasNextPage == other.HasNextPage && HasPreviousPage == other.HasPreviousPage
         && SequenceEquality.Equal(Items, other.Items)
         && (Facets is null ? other.Facets is null : other.Facets is not null && SequenceEquality.Equal(Facets, other.Facets));
 
     /// <inheritdoc />
-    public override int GetHashCode() => HashCode.Combine(TotalCount, NextCursor, SequenceEquality.Hash(Items), Facets is null ? 0 : SequenceEquality.Hash(Facets));
+    public override int GetHashCode() =>
+        HashCode.Combine(TotalCount, NextCursor, PreviousCursor, HasNextPage, HasPreviousPage, SequenceEquality.Hash(Items), Facets is null ? 0 : SequenceEquality.Hash(Facets));
 }
 
 /// <summary>Loads a page of rows for a request. The same shape for an in-memory list, an EF query or an HTTP call.</summary>

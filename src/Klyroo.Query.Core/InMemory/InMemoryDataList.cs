@@ -42,7 +42,12 @@ public static class InMemoryDataList
             {
                 var ordered = Order(schema, matching, sortFields, rowKeyTieBreak: schema.HasRowKey);
                 var page = ordered.Skip(offset.Skip).Take(offset.Take).ToList();
-                return new DataListResult<T>(page, matching.Count, null, facets);
+                // without Count the total stays out of the result, as on a database, where it is never computed; the flags are the same either way
+                return new DataListResult<T>(page, offset.Count ? matching.Count : null, null, facets)
+                {
+                    HasNextPage = (long)offset.Skip + page.Count < matching.Count,
+                    HasPreviousPage = offset.Skip > 0,
+                };
             }
             case DataListPaging.Cursor cursor:
                 return ExecuteCursor(schema, matching, sortFields, cursor, facets);
@@ -92,50 +97,74 @@ public static class InMemoryDataList
         foreach (var (field, _) in sort)
         {
             if (!TextConvert.IsSupported(field.Accessor.UnderlyingType))
-                throw new InvalidOperationException($"The sort field '{field.Key}' ({field.Accessor.UnderlyingType.Name}) cannot be carried by a cursor.");
+                throw new InvalidOperationException(CursorPaging.NotCarried(field.Key, field.Accessor.UnderlyingType));
         }
 
         var keyType = schema.RowKeyAccessor!.UnderlyingType;
         if (!TextConvert.IsSupported(keyType))
             throw new InvalidOperationException($"The row key ({keyType.Name}) cannot be carried by a cursor.");
 
-        var signature = string.Join('|', sort.Select(s => s.Rule.Descending ? "-" + s.Rule.Key : s.Rule.Key));
+        var signature = CursorPaging.Signature([.. sort.Select(s => s.Rule)]);
         var ordered = Order(schema, matching, sort, rowKeyTieBreak: true).ToList();
+        var comparers = sort.Select(s => new SortValueComparer(s.Rule.Descending)).ToArray();
+        int? total = cursor.Count ? matching.Count : null;
 
-        var start = 0;
-        if (!string.IsNullOrEmpty(cursor.After))
+        // The order of a row against the row a cursor marks: the sort values, then the row key.
+        int CompareTo(T row, object?[] values, object? key)
         {
-            // A cursor that does not decode, or was made for another sort, ends the walk: an empty page and no next cursor. Restarting at the first
-            // page would make an infinite scroll loop on the same rows forever.
-            if (!DataListCursor.TryDecode(cursor.After, signature, sort.Count, out var afterKeyText, out var afterValues)
-                || !TryParseValues(sort, afterValues, out var parsed)
-                || !TextConvert.TryParse(afterKeyText, keyType, out var afterKey))
-                return new DataListResult<T>([], cursor.Count ? matching.Count : null, null, facets);
-
-            var comparers = sort.Select(s => new SortValueComparer(s.Rule.Descending)).ToArray();
-            start = ordered.FindIndex(row =>
+            for (var i = 0; i < sort.Count; i++)
             {
-                for (var i = 0; i < sort.Count; i++)
-                {
-                    var c = comparers[i].Compare(sort[i].Field.Getter(row), parsed[i]);
-                    if (c != 0) return c > 0;
-                }
-                return RowKeyComparer.Instance.Compare(schema.RowKeyValue(row), afterKey) > 0;
-            });
-            if (start < 0) start = ordered.Count;
+                var c = comparers[i].Compare(sort[i].Field.Getter(row), values[i]);
+                if (c != 0) return c;
+            }
+            return RowKeyComparer.Instance.Compare(schema.RowKeyValue(row), key);
         }
 
-        var page = ordered.Skip(start).Take(cursor.Take).ToList();
-        string? next = null;
-        if (page.Count > 0 && start + page.Count < ordered.Count)
+        bool TryRead(string text, out object?[] values, out object? key)
         {
-            var last = page[^1];
-            next = DataListCursor.Encode(
-                signature,
-                schema.GetRowKey(last),
-                [.. sort.Select(s => CursorValue.Format(s.Field.Getter(last)))]);
+            key = null;
+            values = [];
+            return DataListCursor.TryDecode(text, signature, sort.Count, out var keyText, out var texts)
+                && TryParseValues(sort, texts, out values)
+                && TextConvert.TryParse(keyText, keyType, out key);
         }
-        return new DataListResult<T>(page, cursor.Count ? matching.Count : null, next, facets);
+
+        // The rows strictly after After and strictly before Before. A cursor that does not decode, or was made for another sort, ends the walk: an empty
+        // page and no cursors. Restarting at the first page would make an infinite scroll loop on the same rows forever.
+        var hasAfter = !string.IsNullOrEmpty(cursor.After);
+        var hasBefore = !string.IsNullOrEmpty(cursor.Before);
+        var low = 0;
+        var high = ordered.Count;
+        if (hasAfter)
+        {
+            if (!TryRead(cursor.After!, out var values, out var key)) return new DataListResult<T>([], total, null, facets);
+            low = ordered.FindIndex(row => CompareTo(row, values, key) > 0);
+            if (low < 0) low = ordered.Count;
+        }
+        if (hasBefore)
+        {
+            if (!TryRead(cursor.Before!, out var values, out var key)) return new DataListResult<T>([], total, null, facets);
+            high = ordered.FindIndex(row => CompareTo(row, values, key) >= 0);
+            if (high < 0) high = ordered.Count;
+        }
+        high = Math.Max(low, high);
+
+        // Forward, the first Take rows of the window; backward, the last Take rows, still in the order of the sort.
+        var backward = cursor.IsBackward;
+        var start = backward ? Math.Max(low, high - cursor.Take) : low;
+        var end = backward ? high : Math.Min(high, low + cursor.Take);
+        var page = ordered.GetRange(start, end - start);
+        var more = backward ? start > low : end < high;
+
+        string? next = null, previous = null;
+        if (page.Count > 0)
+        {
+            string Encode(T row) => DataListCursor.Encode(signature, schema.GetRowKey(row), [.. sort.Select(s => CursorValue.Format(s.Field.Getter(row)))]);
+            // the side the walk goes to has a cursor when rows remain there; the side it came from when it started at a cursor
+            if (backward ? more : hasAfter) previous = Encode(page[0]);
+            if (backward ? hasBefore : more) next = Encode(page[^1]);
+        }
+        return new DataListResult<T>(page, total, next, facets) { PreviousCursor = previous };
     }
 
     private static bool TryParseValues<T>(

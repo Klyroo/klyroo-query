@@ -16,6 +16,14 @@ public closed record DataListPaging
     /// <param name="Take">Page size.</param>
     public sealed record Offset(int Skip, int Take) : DataListPaging
     {
+        /// <summary>
+        /// Whether the result carries <see cref="DataListResult{T}.TotalCount"/> (<see langword="true"/>, the default). <see langword="false"/> skips the count:
+        /// no <c>COUNT</c> query runs on a database (<see cref="DataListQuery{T}.WantsTotal"/> is <see langword="false"/>), the page query reads one row more than
+        /// <see cref="Take"/>, and <see cref="DataListResult{T}.HasNextPage"/> says whether that row exists. For a list that shows "next" and "previous" without a
+        /// page count, over a table where counting costs as much as reading: <c>new DataListPaging.Offset(0, 25) { Count = false }</c>.
+        /// </summary>
+        public bool Count { get; init; } = true;
+
         /// <summary>The 1-based page number: <c>Skip / Take + 1</c>.</summary>
         [JsonIgnore]
         public int Number => Take > 0 ? Skip / Take + 1 : 1;
@@ -29,11 +37,46 @@ public closed record DataListPaging
         }
     }
 
-    /// <summary>Keyset paging: the page after an opaque cursor.</summary>
+    /// <summary>
+    /// Keyset paging: the page after an opaque cursor, or with <see cref="Before"/> or <see cref="FromEnd"/> the page before it. The rows of a page are always in
+    /// the order of the sort, whichever way the walk goes.
+    /// </summary>
     /// <param name="After">The cursor of the previous page (<see cref="DataListResult{T}.NextCursor"/>), or <see langword="null"/> for the first page.</param>
     /// <param name="Take">Page size.</param>
     /// <param name="Count">Also compute <see cref="DataListResult{T}.TotalCount"/>.</param>
-    public sealed record Cursor(string? After, int Take, bool Count = false) : DataListPaging;
+    /// <remarks>
+    /// The two directions are those of GraphQL connections: <see cref="After"/> and <see cref="Take"/> are <c>after</c> and <c>first</c>, <see cref="Before"/> and
+    /// <see cref="Take"/> with <see cref="FromEnd"/> are <c>before</c> and <c>last</c>. Any cursor of a result marks a row, so <see cref="DataListResult{T}.PreviousCursor"/>
+    /// goes into <see cref="Before"/> and <see cref="DataListResult{T}.NextCursor"/> into <see cref="After"/>. A cursor made for another sort, or that does not
+    /// decode, gives an empty page whichever property holds it.
+    /// </remarks>
+    public sealed record Cursor(string? After, int Take, bool Count = false) : DataListPaging
+    {
+        /// <summary>
+        /// The cursor of a row (<see cref="DataListResult{T}.PreviousCursor"/> of the current page): the page holds the <see cref="Take"/> rows that sort just
+        /// before that row, in the order of the sort. Setting it pages backward, as <see cref="FromEnd"/> does. With <see cref="After"/> too, the page holds the
+        /// last <see cref="Take"/> rows between the two.
+        /// </summary>
+        public string? Before { get; init; }
+
+        /// <summary>
+        /// Pages backward: the page holds the last <see cref="Take"/> rows that sort before <see cref="Before"/>, or the last <see cref="Take"/> rows of the list when
+        /// <see cref="Before"/> is <see langword="null"/>. <see cref="Backward"/> sets it.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool FromEnd { get; init; }
+
+        /// <summary>Whether the page is counted from its end: <see cref="FromEnd"/>, or a <see cref="Before"/> cursor.</summary>
+        internal bool IsBackward => FromEnd || !string.IsNullOrEmpty(Before);
+
+        /// <summary>
+        /// The page before a cursor: <c>DataListPaging.Cursor.Backward(page.PreviousCursor, 25)</c>. With a <see langword="null"/> cursor, the last page of the list.
+        /// </summary>
+        /// <param name="before">The cursor of the first row of the current page (<see cref="DataListResult{T}.PreviousCursor"/>), or <see langword="null"/> for the last page.</param>
+        /// <param name="take">Page size.</param>
+        /// <param name="count">Also compute <see cref="DataListResult{T}.TotalCount"/>.</param>
+        public static Cursor Backward(string? before, int take, bool count = false) => new(null, take, count) { Before = before, FromEnd = true };
+    }
 
     /// <summary>No paging: the whole result.</summary>
     public sealed record None : DataListPaging

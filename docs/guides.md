@@ -22,7 +22,9 @@ The samples that run a request use two names from the first guide: `schema`, the
 - [Describe a row type with a schema](#describe-a-row-type-with-a-schema)
 - [Run a request in memory](#run-a-request-in-memory)
 - [Answer requests from an API endpoint](#answer-requests-from-an-api-endpoint)
+- [Describe the query parameters in OpenAPI](#describe-the-query-parameters-in-openapi)
 - [Run a request on EF Core](#run-a-request-on-ef-core)
+- [Page without counting the rows](#page-without-counting-the-rows)
 - [Read and write the list state as a URL](#read-and-write-the-list-state-as-a-url)
 - [Bind several query keys to one record](#bind-several-query-keys-to-one-record)
 - [Link to a state in static server rendering](#link-to-a-state-in-static-server-rendering)
@@ -73,6 +75,9 @@ Filters are definitions, not just switches. They carry the operators a rule may 
 // Only some operators, plus the "is empty" pair that any kind may add.
 var email = DataListFilter.Text().WithOperators(FilterOperator.Contains, FilterOperator.IsEmpty, FilterOperator.IsNotEmpty);
 
+// startsWith and endsWith are opt-in for text filters: name them to allow them.
+var reference = DataListFilter.Text().WithOperators(FilterOperator.StartsWith, FilterOperator.EndsWith, FilterOperator.Is);
+
 // A default rule: effective without a URL override, left out of the URL, not counted as an active filter.
 var status = DataListFilter.Option()
     .WithDefault(new FilterValue.List(["Active"]), FilterOperator.IsAnyOf)
@@ -89,6 +94,8 @@ var created = DataListFilter.Date(DateGranularity.Hour).WithMaxRangeDays(31);
 // A filter whose last value a list remembers between visits.
 var region = DataListFilter.Option().WithPersist();
 ```
+
+`startsWith` and `endsWith` match the start or the end of the text. In memory they ignore case and accents, like `contains`. On a database the applier emits `string.StartsWith` and `string.EndsWith` with the value as a parameter, which EF Core translates to `LIKE @p ESCAPE '\'` with the `%`, `_` and `\` of the value escaped, so `startsWith` can use an index on the column (`f.reference.startsWith=INV-2026` finds `INV-2026-0042`). A text filter allows them only when `WithOperators` names them: a list component written before them, such as an operator picker, never offers them unasked.
 
 The executors read the operators, the default and the value shape. The rest (labels, options, number display, `WithFacets`, `WithOptionLimit`, `WithRemoteOptions`, `WithPersist`) are hints for an editor or a list, such as those of Klyroo.Table; the executors ignore them. `KlyDataList` stores the value of a `WithPersist` filter in the browser's `localStorage`, in the URL form of `DataListStateQuery`, and restores it when the address has no value for that filter. `WithFacets` is the exception in practice: it asks the list to request counts, and the counts come from the facets of a request.
 
@@ -157,7 +164,29 @@ do
 while (cursor is not null);
 ```
 
-The cursor encodes the sort and the last row's key and sort values, so it stays valid when rows are added or removed between pages. A cursor that does not decode, or that was made for another sort, ends the walk with an empty page and no next cursor, which stops an infinite scroll instead of looping on the first page. The cursor is opaque but not signed: it carries no permission, because filters and authorization are applied again on every request. Cursor paging needs `RowKey`, and it refuses a sort field or key that a cursor cannot carry.
+Pages go backward too, as `before` and `last` do in a GraphQL connection. `PreviousCursor` is the cursor of the first row of a page, and `DataListPaging.Cursor.Backward` loads the rows just before it, still in the order of the sort; `Backward(null, take)` is the last page of the list:
+
+```csharp
+// The last page, then the pages before it, back to the first one.
+var pages = new List<IReadOnlyList<Customer>>();
+string? before = null;
+do
+{
+    var request = new DataListRequest(
+        DataListPaging.Cursor.Backward(before, take: 2),
+        [new DataListSort("age")],
+        DataListFilterGroup.Empty);
+
+    DataListResult<Customer> page = schema.ExecuteInMemory(customers, request);
+    pages.Insert(0, page.Items);  // each page is in the order of the sort
+    before = page.PreviousCursor;
+}
+while (before is not null);
+```
+
+A cursor marks a row, so it works in both directions: `NextCursor` goes into `After` and `PreviousCursor` into `Before`. A forward page loaded after a cursor has a `PreviousCursor`, and a backward page loaded before a cursor has a `NextCursor`, so a pager can step both ways from any page. `HasNextPage` and `HasPreviousPage` say whether each cursor is set. With both `After` and `Before`, the page holds the last rows between the two.
+
+The cursor encodes the sort and the key and sort values of one row, so it stays valid when rows are added or removed between pages. A cursor that does not decode, or that was made for another sort, ends the walk with an empty page and no next cursor, which stops an infinite scroll instead of looping on the first page. The cursor is opaque but not signed: it carries no permission, because filters and authorization are applied again on every request. Cursor paging needs `RowKey`, and it refuses a sort field or key that a cursor cannot carry.
 
 ## Answer requests from an API endpoint
 
@@ -192,8 +221,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 // The client posts the DataListRequest as JSON.
 app.MapPost("/api/customers/query", (DataListRequest request) =>
 {
-    // Never trust a request: unknown keys, operators and sizes are dropped here.
-    DataListRequest clean = schema.Sanitize(request);
+    // Never trust a request: unknown keys, operators and sizes are dropped here,
+    // and a request without paging gets the first page instead of every row.
+    DataListRequest clean = schema.Sanitize(request, DataListPagingPolicy.RequirePage);
 
     // A query-only filter is for you to apply. The in-memory executor and Apply ignore it.
     bool archived = schema.QueryFilterRules(clean)
@@ -232,11 +262,76 @@ The POST endpoint reads the request from the body. A client sends this JSON; pol
 }
 ```
 
-Three points matter here:
+Four points matter here:
 
-- Call `Sanitize` on every request you receive. It clamps the page size to `MaxPageSize`, drops unknown keys, unknown or repeated sort keys, operators the filter does not allow and values of the wrong shape, and bounds the number of rules, list values and nested groups. `ExecuteInMemory` and `Apply` call it too, but your own code reads the request before them (for the query-only filter above).
+- Call `Sanitize` on every request you receive. It clamps the page size to `MaxPageSize`, drops unknown keys, unknown or repeated sort keys, operators the filter does not allow and values of the wrong shape, bounds the number of rules, list values and nested groups, and cuts the search and the text of a `contains`, `startsWith` or `endsWith` rule to `MaxSearchLength` characters (an `endsWith` text keeps its end, so the rule still matches every row the whole text matched). `ExecuteInMemory` and `Apply` call it too, but your own code reads the request before them (for the query-only filter above).
+- Pass `DataListPagingPolicy.RequirePage` in an endpoint that faces clients. A client that leaves `paging` out of the JSON sends `DataListPaging.None`, which returns every row, and over a database loads the whole table; with the policy it gets the first page of `DefaultPageSize` rows. `Sanitize(request)` alone keeps `None`, because server code uses it to read every row (a total, an export).
 - Authorization is yours. Restrict the rows before the request is applied, as the endpoint does with `visible`. A request can only narrow what you pass in.
 - The GET endpoint shows that the URL written by the components is also a valid API URL: the same `DataListStateQuery.FromQuery` reads it. The `timeZone` argument is the zone in which a date without an offset is read; see [Filter dates in the user's time zone](#filter-dates-in-the-users-time-zone).
+
+## Describe the query parameters in OpenAPI
+
+Goal: publish the fields a client may sort and filter on, their types and operators, in an OpenAPI document or a JSON Schema.
+
+`DataListSchemaExport` describes a schema as plain `System.Text.Json.Nodes` trees, with no OpenAPI library behind it:
+
+- `schema.ToJsonSchema()` is a JSON Schema (draft 2020-12) with one property per sortable or filterable field: its JSON type (an enum as its names, a `DateOnly` as `format: date`, a collection as an array, an `int?` as `["integer", "null"]`), `x-klyroo-sortable`, and `x-klyroo-filter` with the kind, the allowed operators and the default operator. The root adds `x-klyroo-search`, `x-klyroo-defaultSort` and `x-klyroo-queryFilters` when they apply.
+- `schema.ToOpenApiParameters(prefix)` is the list of OpenAPI 3 parameter objects of the URL keys that `DataListStateQuery.FromQuery` reads: `q`, `p`, `ps`, `s` (with a pattern of the sortable keys), `c`, `cb`, and one parameter per filter and allowed operator (`f.status`, `f.status.isNot`, `f.name.startsWith`). Each description says what the value means and how it is written; a filter parameter also carries `x-klyroo-filter` and the JSON Schema of the field value as `x-klyroo-valueSchema`.
+
+```csharp
+using System.Text.Json.Nodes;
+using Klyroo.Query;
+
+JsonObject fields = CustomerSchema.Value.ToJsonSchema();
+// {"$schema":"https://json-schema.org/draft/2020-12/schema","title":"Customer","type":"object","properties":{
+//   "name":{"type":"string","x-klyroo-sortable":true},
+//   "age":{"type":"integer","format":"int32","x-klyroo-sortable":true,"x-klyroo-filter":{"kind":"number","operators":["is","isNot","gt","gte","lt","lte","between"],"defaultOperator":"is"}},
+//   ...
+app.MapGet("/api/customers/schema", () => Results.Text(fields.ToJsonString(), "application/schema+json"));
+```
+
+With `Microsoft.AspNetCore.OpenApi`, an operation transformer adds the parameters to every endpoint that carries a schema as metadata. Microsoft.OpenApi reads each parameter object as it is, vendor extensions included:
+
+```csharp
+using Klyroo.Query;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.OpenApi;
+using Microsoft.OpenApi.Reader;
+
+builder.Services.AddOpenApi(options => options.AddOperationTransformer<DataListQueryParameters>());
+
+// The GET endpoint of "Answer requests from an API endpoint", documented with the keys it reads.
+app.MapGet("/api/customers", (HttpContext http, string? timeZone) => { /* ... */ })
+    .WithMetadata(CustomerSchema.Value);
+
+// Documents the URL keys of a data list on every endpoint that carries its schema as metadata.
+public sealed class DataListQueryParameters : IOpenApiOperationTransformer
+{
+    public Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken)
+    {
+        if (context.Description.ActionDescriptor.EndpointMetadata.OfType<DataListSchema>().FirstOrDefault() is not { } schema)
+            return Task.CompletedTask;
+
+        operation.Parameters ??= [];
+        var document = new OpenApiDocument();
+        foreach (var node in schema.ToOpenApiParameters())
+        {
+            // Each node is an OpenAPI parameter object: let Microsoft.OpenApi read it, vendor extensions included.
+            var parameter = OpenApiModelFactory.Parse<OpenApiParameter>(node!.ToJsonString(), OpenApiSpecVersion.OpenApi3_1, document, out _, "json");
+            if (parameter is not null) operation.Parameters.Add(parameter);
+        }
+        return Task.CompletedTask;
+    }
+}
+```
+
+This transformer was compiled and run with `Microsoft.AspNetCore.OpenApi` 11.0.1, which brings Microsoft.OpenApi 3.11. `Microsoft.AspNetCore.OpenApi` 10.0.16 brings Microsoft.OpenApi 2.13, which has the same types and `Parse` method in the same namespaces; that combination was not run. `Klyroo.Query.Core` itself depends on neither.
+
+What the descriptions do not say:
+
+- The schema of a filter parameter is a string, not the type of the field, because the URL form adds tokens to a value (`,~` also matches empty rows, `10..20` is a range, a comma separates options). The type of the field is in `x-klyroo-valueSchema`, and the description gives the form.
+- Only an `int?` or another `Nullable<T>` is marked as nullable: the nullability of a `string` or of a navigation is not visible in an expression.
+- The descriptions are snapshots: build them at startup, not per request.
 
 ## Run a request on EF Core
 
@@ -345,14 +440,16 @@ public static async Task<DataListResult<OrderRow>> QueryOrdersAsync(
 How it fits together:
 
 - `Apply` returns a `DataListQuery<T>`. `Matching` is the filtered query without order or paging, for the count. `Page` is the sorted and paged query. `Rows` is the same page with each row's sort values and key computed by the database, which a cursor is made from.
-- `WantsTotal` is true for offset and unpaged requests, and for a cursor request only when it set `Count`. `ToResult` of an offset request throws `InvalidOperationException` without the total.
+- `WantsTotal` is true for unpaged requests, for offset requests unless they set `Count = false`, and for a cursor request only when it set `Count`. `ToResult` of a counted offset request throws `InvalidOperationException` without the total.
+- `HasNextPage` and `HasPreviousPage` of the result tell a pager whether to enable "next" and "previous": from the total for a counted offset page, from the extra row otherwise.
 - A cursor request needs `Rows`, not `Page`. With cursor paging the query takes one row more than the page size; `ToResult` uses it to know that a next page exists and removes it. The overload that takes plain entities throws for a cursor request.
+- A backward cursor request (`Before`, or `Cursor.Backward`) is a keyset `WHERE` on the other side of the cursor and the reversed `ORDER BY`, so the database reads the rows closest to the cursor first; `ToResult` puts them back in the order of the sort and sets `PreviousCursor` and `NextCursor`.
 - `FacetQueries` returns one group-by query per requested facet. A facet counts the rows that match the search and the filters, leaving out its own filter unless it asks for `FacetMode.IncludeSelf`, and counts a row once per distinct value even when several elements of a collection carry it (which needs a `RowKey`). At most `MaxFacetBuckets` values are kept, the most counted first, and the result says `Truncated` when more existed.
 - Values travel as parameters, never as literals, and nothing is evaluated on the client: a query the provider cannot translate throws when it runs. `Apply` and `FacetQueries` refuse an in-memory `AsQueryable()` with an `InvalidOperationException`; use `ExecuteInMemory` for those.
 
-The results equal those of `ExecuteInMemory` over the same rows, except where the database decides:
+The results equal those of `ExecuteInMemory` over the same rows (the tests of this repository check every operator and the facets on SQLite), except where the database decides:
 
-- Text case and accents follow the database. The expressions contain no `ToLower`, so `is`, `isNot`, option lists, the sort and facet values follow the collation of the column, and `contains` and the search follow whatever your provider translates `Contains` to. On EF Core 10.0.15 with SQLite `Contains` is case sensitive: a search for `ALICE` finds nothing where the in-memory executor finds `Alice`. Check your provider.
+- Text case and accents follow the database. The expressions contain no `ToLower`, so `is`, `isNot`, option lists, the sort and facet values follow the collation of the column, and `contains`, `startsWith`, `endsWith` and the search follow whatever your provider translates `Contains`, `StartsWith` and `EndsWith` to. On EF Core 10 and 11 with SQLite `Contains` is an `instr()` and case sensitive: a search for `ALICE` finds nothing where the in-memory executor finds `Alice`. `StartsWith` and `EndsWith` are a `LIKE`, which SQLite compares ignoring the case of ASCII letters only (`gra` finds `Grace`, `élo` does not find `Élodie`). Check your provider.
 - Text sorts in the database order, not the natural order of memory.
 - Cursor paging refuses a `Guid` sort field or row key, because databases order Guids in their own way.
 - Sorting a nullable or reference-typed column puts a `CASE WHEN x IS NULL THEN 1 ELSE 0 END` flag before the value, to keep nulls last in both directions. An expression like that is not an index column, so a provider may not use an index on that column to serve the `ORDER BY`. Sorting by a non-nullable value-type member of the row (an `int`, a `decimal`) adds no flag.
@@ -375,6 +472,31 @@ public sealed class UtcTicksConverter() : ValueConverter<DateTimeOffset, long>(
 ```
 
 Other providers: check the types of your fields against what the provider can compare.
+
+## Page without counting the rows
+
+Goal: page a list with "previous" and "next" and no count query.
+
+Counting the matching rows is a second query, and on a large table with a selective filter it can cost as much as the page itself. A list that shows "previous" and "next" without "page 3 of 120" can skip it. With the `OrderSchema` and the `rows` query of [Run a request on EF Core](#run-a-request-on-ef-core):
+
+```csharp
+DataListSchema<OrderRow> schema = OrderSchema.Value;
+
+// No COUNT query: the page query reads 26 rows, and the 26th only says that a next page exists.
+var request = new DataListRequest(
+    new DataListPaging.Offset(Skip: 50, Take: 25) { Count = false },
+    [new DataListSort("placedAt", Descending: true)],
+    DataListFilterGroup.Empty);
+
+DataListQuery<OrderRow> query = schema.Apply(rows, request);   // query.WantsTotal is false
+List<OrderRow> page = await EfAsyncQueryExecutor.ToListAsync(query.Page, cancellationToken);
+DataListResult<OrderRow> result = schema.ToResult(request, page);
+
+// result.TotalCount is null, result.Items holds 25 rows at most,
+// result.HasNextPage and result.HasPreviousPage drive the pager.
+```
+
+The code of `QueryOrdersAsync` in [Run a request on EF Core](#run-a-request-on-ef-core) needs no change: it counts only when `WantsTotal` is true. `ExecuteInMemory` leaves `TotalCount` out the same way and sets the same flags, and the JSON form of the paging is `{ "type": "offset", "skip": 50, "take": 25, "count": false }`; a request without `count` is counted, as before.
 
 ## Read and write the list state as a URL
 
@@ -416,8 +538,9 @@ The keys, under an optional prefix joined with a dot:
 | `ps` | The page size, from 1 to the schema's maximum |
 | `s` | The sort, `name\|-age`; a leading `-` is descending. Present and empty means no sort |
 | `f.<key>` | A filter rule with the default operator of its kind |
-| `f.<key>.<operator>` | A filter rule with another operator: `contains`, `is`, `isAnyOf`, `isNot`, `gt`, `gte`, `lt`, `lte`, `between`, `before`, `after`, `isEmpty`, `isNotEmpty` |
+| `f.<key>.<operator>` | A filter rule with another operator: `contains`, `is`, `isAnyOf`, `isNot`, `gt`, `gte`, `lt`, `lte`, `between`, `before`, `after`, `isEmpty`, `isNotEmpty`, `startsWith`, `endsWith` (matched ignoring case: `f.name.startswith=Ali`) |
 | `c` | The cursor, in cursor mode |
+| `cb` | Paging backward in cursor mode: the cursor of the row the page ends before (`DataListState.Before`) |
 | `l` | The layout, `table` or `grid` |
 
 A value is a comma-separated list. A comma, `~` or `%` inside a value is written `%2C`, `%7E` or `%25`, a lone `~` means "include empty rows", and a range is `from..to` with either side optional. Numbers use the invariant culture and dates are ISO 8601.

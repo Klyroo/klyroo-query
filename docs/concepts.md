@@ -21,7 +21,7 @@ The library is split along the line between what a list means and where it is sh
 
 `Klyroo.Query.Core` knows nothing about Blazor, `NavigationManager` or the DOM, so an API server can reference it to parse the same URLs and answer the same requests as the components. `Klyroo.Query` depends on it and adds the part that needs a router. `Klyroo.Query.EntityFrameworkCore` is two static methods around the async operators of EF Core; `Klyroo.Query.Core` itself builds `IQueryable` operators without referencing EF Core.
 
-Klyroo.Table builds data lists on top of these types, which is why `Klyroo.Query` and `Klyroo.Query.Core` expose their internals to it.
+Klyroo.Table builds data lists on top of these types through their public API only: the packages grant no access to their internals outside this repository.
 
 ## Schema, request, state and result
 
@@ -44,17 +44,17 @@ The flow of a list looks like this:
                                                                        DataListResult<T>
 ```
 
-A filter is a tree. A `FilterRule` holds a key, an operator, a `FilterValue` and an include-empty flag; a `DataListFilterGroup` combines children with AND or OR. `DataListFilterNode`, `FilterValue` (`Text`, `Number`, `Boolean`, `Date`, `Moment`, `List`, `Range`) and `DataListPaging` (`Offset`, `Cursor`, `None`) are C# 15 `closed` hierarchies, so callers can write exhaustive `switch` expressions without a fallback discard arm, and a number is always a `decimal` so that every numeric field type compares exactly. Each `DataListFilter` of the schema belongs to one of five kinds and allows a subset of the 13 operators:
+A filter is a tree. A `FilterRule` holds a key, an operator, a `FilterValue` and an include-empty flag; a `DataListFilterGroup` combines children with AND or OR. `DataListFilterNode`, `FilterValue` (`Text`, `Number`, `Boolean`, `Date`, `Moment`, `List`, `Range`) and `DataListPaging` (`Offset`, `Cursor`, `None`) are C# 15 `closed` hierarchies, so callers can write exhaustive `switch` expressions without a fallback discard arm, and a number is always a `decimal` so that every numeric field type compares exactly. Each `DataListFilter` of the schema belongs to one of five kinds and allows a subset of the 15 operators:
 
 | Kind | Operators |
 | :--- | :--- |
-| Text | `contains` (default), `is`, `isNot` |
+| Text | `contains` (default), `is`, `isNot`; `startsWith` and `endsWith` when `WithOperators` names them |
 | Option | `isAnyOf` (default), `is`, `isNot` |
 | Boolean | `is` (default), `isNot` |
 | Number | `is` (default), `isNot`, `gt`, `gte`, `lt`, `lte`, `between` |
 | Date | `is` (default), `isNot`, `before`, `after`, `between` |
 
-`isEmpty` and `isNotEmpty` can be added to any kind with `WithOperators`.
+`isEmpty` and `isNotEmpty` can be added to any kind with `WithOperators`. `startsWith` and `endsWith` are opt-in for text filters, so a list component that does not know them never offers them unasked.
 
 A facet is the count of rows per option of a filter. By default a facet leaves out its own filter (`ExcludeSelf`), so choosing "Active" does not hide "Closed" from the list of options.
 
@@ -76,7 +76,7 @@ Misconfiguration is the opposite case, and it throws `InvalidOperationException`
 
 ## Cursors
 
-Offset paging skips rows, so a row added between two page loads shifts the next page. Cursor paging is keyset paging: the cursor encodes the sort, the key of the last row and its sort values, and the next page is every row that sorts strictly after that tuple. The sort puts nulls last in both directions and ends with the row key, which makes the order total, so pages never repeat or skip a row. The cursor is opaque and not signed. It carries no permission, since every request is filtered and authorized again, and editing one only moves the position inside the caller's own result.
+Offset paging skips rows, so a row added between two page loads shifts the next page. Cursor paging is keyset paging: the cursor encodes the sort, the key of a row and its sort values, and the next page is every row that sorts strictly after that tuple. Paging backward (`Before`) takes the rows that sort strictly before it, reads them in the reversed order so the closest come first, and returns them in the order of the sort. The sort puts nulls last in both directions and ends with the row key, which makes the order total, so pages never repeat or skip a row. The cursor is opaque and not signed. It carries no permission, since every request is filtered and authorized again, and editing one only moves the position inside the caller's own result.
 
 ## `QueryState`: the URL as the source of truth
 

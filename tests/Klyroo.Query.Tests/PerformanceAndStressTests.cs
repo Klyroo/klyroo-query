@@ -27,7 +27,6 @@ public sealed class PerformanceAndStressTests
             .Select(i => new PerfItem(i, $"Resource-{i:D5}", categories[i % categories.Length], (i * 17 % 5000) + 10m, i % 4 != 0))
             .ToArray();
 
-        var sw = Stopwatch.StartNew();
         var req = new DataListRequest(
             new DataListPaging.Cursor(null, Take: 50, Count: true),
             [new DataListSort("price", Descending: true)],
@@ -36,6 +35,10 @@ public sealed class PerformanceAndStressTests
                 new FilterRule("price", FilterOperator.Between, new FilterValue.Range(new FilterValue.Number(1000m), new FilterValue.Number(4000m)))),
             facets: [new DataListFacetRequest("category", Mode: FacetMode.ExcludeSelf)]);
 
+        // The first run compiles the predicates and the accessors: time only the warm pages, so a loaded machine
+        // measures the query and not the JIT.
+        _ = Schema.ExecuteInMemory(dataset, req);
+        var sw = Stopwatch.StartNew();
         var page1 = Schema.ExecuteInMemory(dataset, req);
         var page2 = Schema.ExecuteInMemory(dataset, req with { Paging = new DataListPaging.Cursor(page1.NextCursor, Take: 50, Count: false) });
         sw.Stop();

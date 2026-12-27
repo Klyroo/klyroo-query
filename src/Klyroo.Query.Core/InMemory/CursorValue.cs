@@ -17,8 +17,7 @@ internal static class CursorValue
         Enum e => Convert.ToString(Convert.ChangeType(e, Enum.GetUnderlyingType(e.GetType()), CultureInfo.InvariantCulture), CultureInfo.InvariantCulture),
         double d => d.ToString("R", CultureInfo.InvariantCulture),
         float f => f.ToString("R", CultureInfo.InvariantCulture),
-        // TextConvert drops the seconds of a TimeOnly ("14:30") and the sub-second part of a TimeSpan is formatted by the current rules of its type: a cursor
-        // needs a form that reads back to the very same value, so these are written in their round-trip formats
+        // A cursor needs a form that reads back to the very same value whatever TextConvert writes for display and options, so these are written in their round-trip formats
         TimeOnly t => t.ToString("O", CultureInfo.InvariantCulture),
         TimeSpan ts => ts.ToString("c", CultureInfo.InvariantCulture),
         DateTime dt => dt.ToString("O", CultureInfo.InvariantCulture),

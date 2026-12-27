@@ -102,6 +102,12 @@ public abstract class DataListSchema
     /// </summary>
     public int MaxFacetBuckets { get; internal set; } = 1000;
 
+    /// <summary>
+    /// The longest text <see cref="Sanitize(DataListRequest)"/> keeps for the search, for the value of a <c>contains</c>, <c>startsWith</c> or <c>endsWith</c> rule and
+    /// for the search among the options of a facet (512 characters unless set); a longer text is cut to it (an <c>endsWith</c> value keeps its end). These texts are searched as substrings in every row, so their length multiplies the work of a request.
+    /// </summary>
+    public int MaxSearchLength { get; internal set; } = 512;
+
     /// <summary>The deepest nesting of filter groups kept by <see cref="Sanitize(DataListRequest)"/>; deeper groups are dropped.</summary>
     public const int MaxFilterDepth = 16;
 
@@ -141,14 +147,19 @@ public abstract class DataListSchema
     /// filters are dropped, the search is dropped when the schema has no search field, a page size is clamped to 1..<see cref="MaxPageSize"/> (zero or
     /// less means <see cref="DefaultPageSize"/>), a negative skip becomes 0 and a facet limit is clamped to 1..1000. Hostile input is bounded: rules without
     /// a key and null nodes are dropped, a list keeps at most <see cref="MaxListValues"/> distinct non-null values, a request keeps at most
-    /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep. A time zone id the server does not know is cleared (UTC).
+    /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep, and the search, the value of a <c>contains</c> rule and the
+    /// search of a facet are cut to <see cref="MaxSearchLength"/> characters, as are the values of <c>startsWith</c> rules (their start) and <c>endsWith</c> rules (their end). A time zone id the server does not know is cleared (UTC). A sort key that cursor
+    /// paging cannot carry is kept, because offset paging sorts by it: running the request with cursor paging throws an <see cref="InvalidOperationException"/>
+    /// that names the key.
+    /// <see cref="DataListPaging.None"/> is kept as it is: a request without paging returns every matching row, so an endpoint that takes requests from
+    /// clients calls <see cref="Sanitize(DataListRequest, DataListPagingPolicy)"/> with <see cref="DataListPagingPolicy.RequirePage"/> instead.
     /// </remarks>
     public DataListRequest Sanitize(DataListRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         DataListPaging paging = request.Paging switch
         {
-            DataListPaging.Offset o => new DataListPaging.Offset(Math.Max(0, o.Skip), ClampTake(o.Take)),
+            DataListPaging.Offset o => o with { Skip = Math.Max(0, o.Skip), Take = ClampTake(o.Take) },
             DataListPaging.Cursor c => c with { Take = ClampTake(c.Take) },
             DataListPaging.None none => none,
         };
@@ -169,22 +180,67 @@ public abstract class DataListSchema
                 Limit = facet.Limit is { } l ? Math.Clamp(l, 1, MaxFacetLimit) : null,
                 Skip = Math.Max(0, facet.Skip),
                 Values = facet.Values is null ? null : [.. facet.Values.Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).Take(MaxListValues)],
+                Search = facet.Search is null ? null : Cut(facet.Search),
             });
         }
 
-        var search = _hasSearch && request.Search is { Term: { } term } && !string.IsNullOrWhiteSpace(term) ? request.Search : null;
+        var search = _hasSearch && request.Search is { Term: { } term } && !string.IsNullOrWhiteSpace(term)
+            ? term.Length > MaxSearchLength ? new DataListSearch(Cut(term.Trim())) : request.Search
+            : null;
         var budget = MaxFilterRules;
         var zone = TimeZones.Resolve(request.TimeZone) is null ? null : request.TimeZone;
         return new DataListRequest(paging, sort, SanitizeGroup(request.Filter, ref budget, 0), search, facets, zone);
     }
 
+    /// <summary>
+    /// <see cref="Sanitize(DataListRequest)"/>, and with <see cref="DataListPagingPolicy.RequirePage"/> a request without paging gets the first page of
+    /// <see cref="DefaultPageSize"/> rows instead of every row. An endpoint that takes requests from clients passes <see cref="DataListPagingPolicy.RequirePage"/>:
+    /// a client that leaves <c>paging</c> out of its JSON sends <see cref="DataListPaging.None"/>.
+    /// </summary>
+    /// <param name="request">The request to clean.</param>
+    /// <param name="paging">What to do with a request that has no paging.</param>
+    public DataListRequest Sanitize(DataListRequest request, DataListPagingPolicy paging)
+    {
+        if (!Enum.IsDefined(paging)) throw new ArgumentOutOfRangeException(nameof(paging));
+        var clean = Sanitize(request);
+        return paging == DataListPagingPolicy.RequirePage && clean.Paging is DataListPaging.None
+            ? clean with { Paging = new DataListPaging.Offset(0, DefaultPageSize) }
+            : clean;
+    }
+
     internal const int MaxFacetLimit = 1000;
+
+    /// <summary>The row type, for the title of an exported description.</summary>
+    internal abstract Type RowType { get; }
+
+    /// <summary>Whether the schema has a row key (cursor paging needs one).</summary>
+    internal abstract bool HasKey { get; }
+
+    /// <summary>The registered fields as <see cref="DataListSchemaExport"/> describes them: key, sortable, filter, value type, nullable value type, collection.</summary>
+    internal abstract IEnumerable<ExportedField> ExportFields { get; }
 
     internal bool IsFacetKey(string key) => _facetKeys.Contains(key);
 
     internal bool IsSortKey(string key) => _sortKeys.Contains(key);
 
     private int ClampTake(int take) => take <= 0 ? DefaultPageSize : Math.Min(take, MaxPageSize);
+
+    // A searched text cut to MaxSearchLength: matching a shorter substring keeps every row the whole text matched. A surrogate pair is never split.
+    private string Cut(string text)
+    {
+        if (text.Length <= MaxSearchLength) return text;
+        var length = char.IsHighSurrogate(text[MaxSearchLength - 1]) ? MaxSearchLength - 1 : MaxSearchLength;
+        return text[..length];
+    }
+
+    // The end of a suffix cut to MaxSearchLength: every row that ends with the whole text also ends with its last characters. A surrogate pair is never split.
+    private string CutEnd(string text)
+    {
+        if (text.Length <= MaxSearchLength) return text;
+        var start = text.Length - MaxSearchLength;
+        if (char.IsLowSurrogate(text[start])) start++;
+        return text[start..];
+    }
 
     private DataListFilterGroup SanitizeGroup(DataListFilterGroup? group, ref int budget, int depth)
     {
@@ -198,6 +254,11 @@ public abstract class DataListSchema
                 {
                     var clean = Normalize(rule);
                     if (!filter.IsValid(clean)) break;
+                    // a searched text keeps the part that matches more rows, never fewer: the start of a contains or startsWith value, the end of an endsWith value
+                    if (clean is { Operator: FilterOperator.Contains or FilterOperator.StartsWith, Value: FilterValue.Text { Value.Length: var length } text } && length > MaxSearchLength)
+                        clean = clean with { Value = new FilterValue.Text(Cut(text.Value)) };
+                    else if (clean is { Operator: FilterOperator.EndsWith, Value: FilterValue.Text { Value.Length: var endLength } suffix } && endLength > MaxSearchLength)
+                        clean = clean with { Value = new FilterValue.Text(CutEnd(suffix.Value)) };
                     budget--;
                     children.Add(clean);
                     break;
@@ -223,6 +284,9 @@ public abstract class DataListSchema
         return rule;
     }
 }
+
+/// <summary>A registered field as <see cref="DataListSchemaExport"/> describes it.</summary>
+internal sealed record ExportedField(string Key, bool Sortable, DataListFilter? Filter, Type ValueType, bool Nullable, bool IsCollection);
 
 /// <summary>The schema of a row type <typeparamref name="T"/>: a <see cref="DataListSchema"/> that can also read a row's key and label and run requests in memory.</summary>
 /// <typeparam name="T">The row type.</typeparam>
@@ -286,6 +350,13 @@ public sealed class DataListSchema<T> : DataListSchema
     internal int CompareRowKeys(T a, T b) => RowKeyComparer.Instance.Compare(RowKeyValue(a), RowKeyValue(b));
 
     internal IReadOnlyList<DataListField<T>> Fields { get; }
+
+    internal override Type RowType => typeof(T);
+
+    internal override bool HasKey => HasRowKey;
+
+    internal override IEnumerable<ExportedField> ExportFields =>
+        Fields.Select(f => new ExportedField(f.Key, f.Sortable, f.Filter, f.Accessor.UnderlyingType, global::System.Nullable.GetUnderlyingType(f.Accessor.Type) is not null, f.IsCollection));
 
     private IReadOnlyList<DataListFieldInfo>? _fieldInfos;
 

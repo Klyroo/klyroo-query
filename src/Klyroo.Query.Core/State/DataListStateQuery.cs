@@ -14,8 +14,9 @@ namespace Klyroo.Query;
 /// <item><term><c>ps</c></term><description>the page size, from 1 to the schema's maximum</description></item>
 /// <item><term><c>s</c></term><description>the sort, <c>name|-age</c> (a leading <c>-</c> is descending); present and empty means "no sort"</description></item>
 /// <item><term><c>f.&lt;key&gt;</c></term><description>a filter rule with the default operator of its kind</description></item>
-/// <item><term><c>f.&lt;key&gt;.&lt;op&gt;</c></term><description>a filter rule with another operator (<c>contains is isAnyOf isNot gt gte lt lte between before after isEmpty isNotEmpty</c>)</description></item>
+/// <item><term><c>f.&lt;key&gt;.&lt;op&gt;</c></term><description>a filter rule with another operator (<c>contains is isAnyOf isNot gt gte lt lte between before after isEmpty isNotEmpty startsWith endsWith</c>)</description></item>
 /// <item><term><c>c</c></term><description>the cursor</description></item>
+/// <item><term><c>cb</c></term><description>paging backward, the cursor the page ends before (<see cref="DataListState.Before"/>)</description></item>
 /// <item><term><c>l</c></term><description><c>table</c> or <c>grid</c></description></item>
 /// </list>
 /// A filter value is a comma-separated list; <c>,</c> <c>~</c> and <c>%</c> in a value are escaped as <c>%2C</c> <c>%7E</c> <c>%25</c>; a bare
@@ -41,7 +42,7 @@ public static class DataListStateQuery
 
         if (state.Search != defaults.Search) query[Key(prefix, "q")] = state.Search;
 
-        if (string.IsNullOrEmpty(state.Cursor))
+        if (string.IsNullOrEmpty(state.Cursor) && string.IsNullOrEmpty(state.Before))
         {
             var page = Math.Clamp(state.Page, 1, DataListState.MaxPage);
             if (page != defaults.Page) query[Key(prefix, "p")] = page.ToString(CultureInfo.InvariantCulture);
@@ -57,6 +58,7 @@ public static class DataListStateQuery
         WriteFilters(state, schema, prefix, query);
 
         if (!string.IsNullOrEmpty(state.Cursor)) query[Key(prefix, "c")] = state.Cursor;
+        if (!string.IsNullOrEmpty(state.Before)) query[Key(prefix, "cb")] = state.Before;
         if (state.Layout != defaults.Layout) query[Key(prefix, "l")] = state.Layout == DataListLayout.Grid ? "grid" : "table";
         return query;
     }
@@ -129,7 +131,8 @@ public static class DataListStateQuery
             layout = parsedLayout;
 
         var cursor = pairs.GetValueOrDefault(Key(prefix, "c"));
-        return new DataListState(search, filters, sort, page, size, layout, string.IsNullOrEmpty(cursor) ? null : cursor);
+        var before = pairs.GetValueOrDefault(Key(prefix, "cb"));
+        return new DataListState(search, filters, sort, page, size, layout, string.IsNullOrEmpty(cursor) ? null : cursor) { Before = string.IsNullOrEmpty(before) ? null : before };
     }
 
     // The value of a filter key that appears several times. An option filter takes every value (the tokens of all of them, in order); another kind keeps the first value that is not blank (the first one counts, as before)
@@ -185,7 +188,7 @@ public static class DataListStateQuery
         return filter is not null && op == filter.DefaultOperator ? "f." + key : "f." + key + "." + OperatorName(op);
     }
 
-    /// <summary>The name of an operator in a query key: its name in camelCase (<c>notContains</c>).</summary>
+    /// <summary>The name of an operator in a query key: its name in camelCase (<c>isAnyOf</c>).</summary>
     /// <param name="op">The operator.</param>
     public static string OperatorName(FilterOperator op) => FilterRuleText.OperatorName(op);
 
