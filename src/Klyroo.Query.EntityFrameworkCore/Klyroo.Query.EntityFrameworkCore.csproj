@@ -3,8 +3,8 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <RootNamespace>Klyroo.Query.EntityFrameworkCore</RootNamespace>
     <PackageId>Klyroo.Query.EntityFrameworkCore</PackageId>
-    <PackageTags>klyroo;efcore;entity-framework;iqueryable;filter;sort;paging</PackageTags>
-    <Description>Entity Framework Core async query adapter for Klyroo.Query.</Description>
+    <PackageTags>klyroo;efcore;ef-core;entity-framework;iqueryable;filter;sort;paging;pagination;keyset;cursor;facets;search</PackageTags>
+    <Description>Entity Framework Core async query adapter for Klyroo.Query: typed search, filters, facets, sorting, offset and keyset cursor pagination.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
