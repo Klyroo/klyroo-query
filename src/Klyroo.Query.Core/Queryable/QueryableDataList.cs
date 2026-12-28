@@ -163,20 +163,20 @@ public static class QueryableDataList
         switch (clean.Paging)
         {
             case DataListPaging.Offset offset:
-            {
-                var page = Order(schema, matching, sortFields);
-                page = Skip(page, offset.Skip);
-                // without a count, one row more tells whether a next page exists
-                page = Take(page, offset.Count ? offset.Take : offset.Take + 1);
-                return new DataListQuery<T>(matching, page, ToRows(schema, page, sortFields), wantsTotal: offset.Count);
-            }
+                {
+                    var page = Order(schema, matching, sortFields);
+                    page = Skip(page, offset.Skip);
+                    // without a count, one row more tells whether a next page exists
+                    page = Take(page, offset.Count ? offset.Take : offset.Take + 1);
+                    return new DataListQuery<T>(matching, page, ToRows(schema, page, sortFields), wantsTotal: offset.Count);
+                }
             case DataListPaging.Cursor cursor:
                 return ApplyCursor(schema, matching, sortFields, cursor);
             default:
-            {
-                var all = Order(schema, matching, sortFields);
-                return new DataListQuery<T>(matching, all, ToRows(schema, all, sortFields), wantsTotal: true);
-            }
+                {
+                    var all = Order(schema, matching, sortFields);
+                    return new DataListQuery<T>(matching, all, ToRows(schema, all, sortFields), wantsTotal: true);
+                }
         }
     }
 

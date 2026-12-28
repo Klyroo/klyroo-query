@@ -1,5 +1,5 @@
-using Klyroo.Query;
 using Bunit;
+using Klyroo.Query;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
