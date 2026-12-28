@@ -218,25 +218,25 @@ public static class DataListSchemaExport
                     ? "The value: a range 'from..to' of numbers with a dot for decimals ('10..20'); either side may be left out ('10..', '..20')."
                     : "The value: a number with a dot for decimals ('12.5').";
             case FilterKind.Date:
-            {
-                var one = filter.Granularity == DateGranularity.Day
-                    ? "a day, yyyy-MM-dd ('2026-03-01')"
-                    : "a day (yyyy-MM-dd) or a date and time (ISO 8601, '2026-03-01T14:30'; without an offset it is the wall clock of the request's time zone)";
-                return op == FilterOperator.Between
-                    ? $"The value: a range 'from..to' where each side is {one}; either side may be left out."
-                    : $"The value: {one}.";
-            }
+                {
+                    var one = filter.Granularity == DateGranularity.Day
+                        ? "a day, yyyy-MM-dd ('2026-03-01')"
+                        : "a day (yyyy-MM-dd) or a date and time (ISO 8601, '2026-03-01T14:30'; without an offset it is the wall clock of the request's time zone)";
+                    return op == FilterOperator.Between
+                        ? $"The value: a range 'from..to' where each side is {one}; either side may be left out."
+                        : $"The value: {one}.";
+                }
             default:
-            {
-                var values = filter.Options.Count > 0 ? filter.Options.Select(o => o.Value)
-                    : type is { IsEnum: true } ? Enum.GetNames(type)
-                    : type == typeof(bool) ? ["true", "false"]
-                    : null;
-                var known = values is null ? "" : " Values: " + string.Join(", ", values) + ".";
-                return op == FilterOperator.Is
-                    ? "The value: one option." + known
-                    : "The value: options separated by commas ('a,b')." + known;
-            }
+                {
+                    var values = filter.Options.Count > 0 ? filter.Options.Select(o => o.Value)
+                        : type is { IsEnum: true } ? Enum.GetNames(type)
+                        : type == typeof(bool) ? ["true", "false"]
+                        : null;
+                    var known = values is null ? "" : " Values: " + string.Join(", ", values) + ".";
+                    return op == FilterOperator.Is
+                        ? "The value: one option." + known
+                        : "The value: options separated by commas ('a,b')." + known;
+                }
         }
     }
 

@@ -276,22 +276,22 @@ internal static class FilterExpressions
         switch (op)
         {
             case FilterOperator.Between:
-            {
-                var range = (FilterValue.Range)value;
-                Expression? both = null;
-                if (range.From is { } from) both = And(both, Expression.GreaterThanOrEqual(v, Start(accessor, from, granularity, zone, localTime)));
-                if (range.To is { } to && Next(accessor, to, granularity, zone, localTime) is { } next) both = And(both, Expression.LessThan(v, next));
-                return both ?? Expression.Constant(true);
-            }
+                {
+                    var range = (FilterValue.Range)value;
+                    Expression? both = null;
+                    if (range.From is { } from) both = And(both, Expression.GreaterThanOrEqual(v, Start(accessor, from, granularity, zone, localTime)));
+                    if (range.To is { } to && Next(accessor, to, granularity, zone, localTime) is { } next) both = And(both, Expression.LessThan(v, next));
+                    return both ?? Expression.Constant(true);
+                }
             case FilterOperator.Before:
                 return Expression.LessThan(v, Start(accessor, value, granularity, zone, localTime));
             case FilterOperator.After:
                 return Next(accessor, value, granularity, zone, localTime) is { } after ? Expression.GreaterThanOrEqual(v, after) : Expression.Constant(false);
             default:
-            {
-                var atLeast = Expression.GreaterThanOrEqual(v, Start(accessor, value, granularity, zone, localTime));
-                return Next(accessor, value, granularity, zone, localTime) is { } next ? Expression.AndAlso(atLeast, Expression.LessThan(v, next)) : atLeast;
-            }
+                {
+                    var atLeast = Expression.GreaterThanOrEqual(v, Start(accessor, value, granularity, zone, localTime));
+                    return Next(accessor, value, granularity, zone, localTime) is { } next ? Expression.AndAlso(atLeast, Expression.LessThan(v, next)) : atLeast;
+                }
         }
     }
 

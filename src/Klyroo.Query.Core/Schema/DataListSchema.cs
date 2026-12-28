@@ -251,18 +251,18 @@ public abstract class DataListSchema
             switch (child)
             {
                 case FilterRule { Key: { Length: > 0 } key } rule when budget > 0 && _filters.TryGetValue(key, out var filter):
-                {
-                    var clean = Normalize(rule);
-                    if (!filter.IsValid(clean)) break;
-                    // a searched text keeps the part that matches more rows, never fewer: the start of a contains or startsWith value, the end of an endsWith value
-                    if (clean is { Operator: FilterOperator.Contains or FilterOperator.StartsWith, Value: FilterValue.Text { Value.Length: var length } text } && length > MaxSearchLength)
-                        clean = clean with { Value = new FilterValue.Text(Cut(text.Value)) };
-                    else if (clean is { Operator: FilterOperator.EndsWith, Value: FilterValue.Text { Value.Length: var endLength } suffix } && endLength > MaxSearchLength)
-                        clean = clean with { Value = new FilterValue.Text(CutEnd(suffix.Value)) };
-                    budget--;
-                    children.Add(clean);
-                    break;
-                }
+                    {
+                        var clean = Normalize(rule);
+                        if (!filter.IsValid(clean)) break;
+                        // a searched text keeps the part that matches more rows, never fewer: the start of a contains or startsWith value, the end of an endsWith value
+                        if (clean is { Operator: FilterOperator.Contains or FilterOperator.StartsWith, Value: FilterValue.Text { Value.Length: var length } text } && length > MaxSearchLength)
+                            clean = clean with { Value = new FilterValue.Text(Cut(text.Value)) };
+                        else if (clean is { Operator: FilterOperator.EndsWith, Value: FilterValue.Text { Value.Length: var endLength } suffix } && endLength > MaxSearchLength)
+                            clean = clean with { Value = new FilterValue.Text(CutEnd(suffix.Value)) };
+                        budget--;
+                        children.Add(clean);
+                        break;
+                    }
                 case DataListFilterGroup nested when depth < MaxFilterDepth:
                     var cleanGroup = SanitizeGroup(nested, ref budget, depth + 1);
                     if (cleanGroup.Children.Count > 0) children.Add(cleanGroup);

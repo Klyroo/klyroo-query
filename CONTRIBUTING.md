@@ -95,7 +95,7 @@ dotnet format Klyroo.Query.slnx --include src/ tests/   # fix formatting of the 
 
 The build treats warnings as errors and nullable reference types are enabled everywhere: fix a warning instead of suppressing it, and justify any `#pragma` or `[SuppressMessage]` in the code.
 
-CI also builds `Klyroo.Query.Core` with the NativeAOT and trimming analyzers, and reports `dotnet format --verify-no-changes` without failing the build yet (the code predates `.editorconfig`), so format the files you touch and leave the others alone.
+CI also builds `Klyroo.Query.Core` with the NativeAOT and trimming analyzers, and verifies formatting with `dotnet format --verify-no-changes`.
 
 ## One operator definition, two executors
 
