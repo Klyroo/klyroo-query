@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-preview.3]
+
+### Security
+
+- `Klyroo.Query` requires `Microsoft.AspNetCore.Components.Web` 10.0.16 or later on .NET 10 and 11.0.1 or later on .NET 11. On .NET 10 the previous package accepted 10.0.0, which can bring a version of `Microsoft.Extensions.Validation` with a high severity advisory ([GHSA-rqwp-67g9-2w53](https://github.com/advisories/GHSA-rqwp-67g9-2w53), fixed in 10.0.16) and an NU1903 warning at restore.
+
 ### Added
 
 - `DataListSchemaExport.ToJsonSchema(schema)` and `ToOpenApiParameters(schema, prefix)`: the sortable and filterable fields with their JSON types, sortability, filter kinds and allowed operators as a JSON Schema (draft 2020-12, with `x-klyroo-*` keywords), and the URL keys `DataListStateQuery` reads (`q`, `p`, `ps`, `s`, `c`, `f.<key>`, `f.<key>.<operator>`) as OpenAPI 3 parameter objects. Both are `System.Text.Json.Nodes` trees built without reflection over the row type, trim and AOT safe, with no OpenAPI dependency; the guide shows an operation transformer for `Microsoft.AspNetCore.OpenApi`, checked against version 11.0.1. `SchemaExportTests` checks the types and that every filter parameter named is a key `FromQuery` reads back.
@@ -61,5 +67,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `QueryState`, `QueryValue<T>` and `QueryGroup<TRecord>` for Blazor, registered with `AddKlyrooQuery`: typed query keys with history control, batched writes, key ownership and links for static server rendering.
 - `Klyroo.Query.Core` is marked trimmable and AOT compatible and has no UI dependency.
 
-[Unreleased]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.1...HEAD
+[Unreleased]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.3...HEAD
+[0.1.0-preview.3]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.2...v0.1.0-preview.3
+[0.1.0-preview.2]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.1...v0.1.0-preview.2
 [0.1.0-preview.1]: https://github.com/klyroo/klyroo-query/releases/tag/v0.1.0-preview.1
