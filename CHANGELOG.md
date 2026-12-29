@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0-preview.4]
+
 ### Changed
 
 - `ExecuteInMemory` is faster and allocates far less, with the same results. A page near the start of a sorted list and a cursor page are selected in one pass instead of sorting every row, sort and row key values are compared without boxing, facets are counted by value and formatted once per distinct value, and natural text comparison skips runs that are equal. On 100,000 rows (one machine): the second cursor page went from 51 ms and 9 MB to 6 ms and 5 KB, two facets from 51 ms and 21 MB to 13 ms and 6 KB, and the first page sorted by a number from 20 ms and 8 MB to 4 ms and 3 KB. Pages deep in the list are still sorted, and a search costs what it did. `InMemoryParityTests` compares pages, cursor walks and facets with the plain filter, stable sort and cut.
@@ -73,7 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `QueryState`, `QueryValue<T>` and `QueryGroup<TRecord>` for Blazor, registered with `AddKlyrooQuery`: typed query keys with history control, batched writes, key ownership and links for static server rendering.
 - `Klyroo.Query.Core` is marked trimmable and AOT compatible and has no UI dependency.
 
-[Unreleased]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.3...HEAD
+[Unreleased]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.4...HEAD
+[0.1.0-preview.4]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.3...v0.1.0-preview.4
 [0.1.0-preview.3]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.2...v0.1.0-preview.3
 [0.1.0-preview.2]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.1...v0.1.0-preview.2
 [0.1.0-preview.1]: https://github.com/klyroo/klyroo-query/releases/tag/v0.1.0-preview.1
