@@ -303,6 +303,7 @@ public sealed class DataListSchema<T> : DataListSchema
         IReadOnlyList<ValueSource> search,
         Func<T, string>? rowKey,
         FieldAccessor? rowKeyAccessor,
+        RowReader<T>? rowKeyReader,
         Func<T, string?>? rowLabel,
         IReadOnlyList<DataListSort> defaultSort,
         int defaultPageSize,
@@ -324,11 +325,17 @@ public sealed class DataListSchema<T> : DataListSchema
         SearchSources = search;
         _rowKey = rowKey;
         RowKeyAccessor = rowKeyAccessor;
+        _rowKeyReader = rowKeyReader;
         _rowLabel = rowLabel;
     }
 
     /// <summary>The row key as an expression (for the IQueryable applier and the typed tie-break), or <see langword="null"/> without a row key.</summary>
     internal FieldAccessor? RowKeyAccessor { get; }
+
+    private RowReader<T>? _rowKeyReader;
+
+    /// <summary>Orders rows by their key, by the type of the key, strings ordinal.</summary>
+    internal RowReader<T> RowKeyReader => _rowKeyReader ??= RowReader<T>.Boxed(RowKeyValue, ordinal: true);
 
     private Func<T, object?>? _rowKeyValue;
 

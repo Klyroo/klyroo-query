@@ -593,7 +593,6 @@ Goal: keep a search, a page and a status filter in the URL, read and written tog
 `QueryValue<T>` binds one key. A `QueryGroup<TRecord>` binds the properties of an immutable record: one write is one navigation and one history entry, and each property that equals its default is left out of the URL.
 
 ```razor
-@namespace Samples
 @implements IDisposable
 @inject QueryState Query
 
@@ -665,7 +664,6 @@ Goal: let a page change its state without interactivity, with plain links and GE
 In static server rendering and during prerendering nothing can navigate, so `QueryState` writes nothing there: `Set` returns `false`, and `QueryValue.Value`, `QueryGroup.Set` and `Update` change nothing. `Get` still reads the current URL, and `HrefWith` builds the URL of the current page with changes applied, so the page offers its changes as links.
 
 ```razor
-@namespace Samples
 @inject QueryState Query
 
 @* Plain links: they work in static server rendering, where nothing can navigate. *@

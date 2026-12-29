@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `ExecuteInMemory` is faster and allocates far less, with the same results. A page near the start of a sorted list and a cursor page are selected in one pass instead of sorting every row, sort and row key values are compared without boxing, facets are counted by value and formatted once per distinct value, and natural text comparison skips runs that are equal. On 100,000 rows (one machine): the second cursor page went from 51 ms and 9 MB to 6 ms and 5 KB, two facets from 51 ms and 21 MB to 13 ms and 6 KB, and the first page sorted by a number from 20 ms and 8 MB to 4 ms and 3 KB. Pages deep in the list are still sorted, and a search costs what it did. `InMemoryParityTests` compares pages, cursor walks and facets with the plain filter, stable sort and cut.
+- `ExecuteInMemory` copies rows that are not an array or a `List<T>` before reading them by position, so an `ImmutableList<T>` does not walk its tree for every row.
+- The getting started guide can be followed as written: its console part compiles, and its page no longer declares a `@namespace`, which left it blank.
+
 ## [0.1.0-preview.3]
 
 ### Security

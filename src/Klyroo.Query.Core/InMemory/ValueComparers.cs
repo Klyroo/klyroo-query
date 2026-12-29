@@ -48,6 +48,11 @@ internal sealed class SortValueComparer(bool descending) : IComparer<object?>
                 var nb = runB.TrimStart('0');
                 c = na.Length != nb.Length ? na.Length.CompareTo(nb.Length) : na.CompareTo(nb, StringComparison.Ordinal);
             }
+            else if (runA.SequenceEqual(runB))
+            {
+                // the prefix that numbered names share ("INV-2026-"): equal texts are equal in every culture
+                c = 0;
+            }
             else
             {
                 c = CultureInfo.InvariantCulture.CompareInfo.Compare(runA, runB, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
@@ -56,6 +61,14 @@ internal sealed class SortValueComparer(bool descending) : IComparer<object?>
         }
         return (a.Length - i).CompareTo(b.Length - j);
     }
+}
+
+/// <summary>The natural order of <see cref="SortValueComparer"/>, for texts that are not boxed.</summary>
+internal sealed class NaturalTextComparer : IComparer<string?>
+{
+    public static readonly NaturalTextComparer Instance = new();
+
+    public int Compare(string? x, string? y) => x is null ? (y is null ? 0 : 1) : y is null ? -1 : SortValueComparer.NaturalCompare(x, y);
 }
 
 /// <summary>Compares row keys by their own type; strings are ordinal. The same tie-break the IQueryable applier puts after the sort.</summary>

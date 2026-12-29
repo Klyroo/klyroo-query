@@ -17,6 +17,8 @@ dotnet add package Klyroo.Query --prerelease        # only for the Blazor steps
 
 A schema says what a request is allowed to do with a row type: which fields can be sorted, which can be filtered and how, which fields the search box looks in, and which field identifies a row.
 
+Create `Customer.cs`. In the Blazor project of step 5, put `namespace Acme.Web;` on its first line, with the name of your project.
+
 ```csharp
 public enum CustomerStatus { Active, Suspended, Closed }
 
@@ -31,6 +33,8 @@ public sealed record Customer(
     Country? Country,
     IReadOnlyList<string> Tags);
 ```
+
+Then write the schema in `Program.cs`. The blocks of steps 2 to 4 follow each other in that file:
 
 ```csharp
 using Klyroo.Query;
@@ -125,10 +129,26 @@ Import the namespace in `_Imports.razor`. The package ships no stylesheet and no
 @using Klyroo.Query
 ```
 
-Then bind a query key to a typed value. `Bind` takes the key, a codec that converts the value to and from text, the value to use when the key is absent, and the `RendererInfo` of the component.
+The page needs customers: copy `Customer.cs` of step 2 into the project and create `SampleData.cs` next to it.
+
+```csharp
+namespace Acme.Web;
+
+public static class SampleData
+{
+    public static readonly IReadOnlyList<Customer> Customers =
+    [
+        new(1, "Alice Martin", "alice@example.com", CustomerStatus.Active, 34, new Country("France"), []),
+        new(2, "Bob Stone", "bob@example.com", CustomerStatus.Suspended, 51, new Country("Canada"), []),
+        new(3, "Chloe Durand", null, CustomerStatus.Active, 28, null, []),
+        new(4, "Dan Reyes", "dan@example.com", CustomerStatus.Closed, 45, new Country("France"), []),
+    ];
+}
+```
+
+Then create `Components/CustomerSearch.razor`, which binds a query key to a typed value. `Bind` takes the key, a codec that converts the value to and from text, the value to use when the key is absent, and the `RendererInfo` of the component.
 
 ```razor
-@namespace Samples
 @implements IDisposable
 @inject QueryState Query
 
@@ -167,7 +187,7 @@ Then bind a query key to a typed value. `Bind` takes the key, a codec that conve
 }
 ```
 
-Render it from a page in an interactive render mode:
+Render it from a page in an interactive render mode, `Components/Pages/Customers.razor`:
 
 ```razor
 @page "/customers"

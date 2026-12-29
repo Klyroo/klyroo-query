@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Klyroo.Query;
 
 /// <summary>
@@ -23,15 +25,32 @@ public static class InMemoryDataList
         ArgumentNullException.ThrowIfNull(request);
 
         var clean = schema.Sanitize(request);
-        var rows = items as IReadOnlyList<T> ?? [.. items];
+        // The rows are read by position, which only an array and a List are known to do at no cost (an ImmutableList walks a tree): any other list is copied.
+        var rows = items as T[] ?? items as List<T> as IReadOnlyList<T> ?? [.. items];
 
         var zone = TimeZones.Resolve(clean.TimeZone) ?? TimeZoneInfo.Utc;
         var predicate = schema.GetPredicate(clean.Filter, clean.Search, excludeKey: null, zone);
-        var matching = predicate is null ? rows : rows.Where(predicate).ToList();
 
-        IReadOnlyList<DataListFacetResult>? facets = clean.Facets.Count == 0
-            ? null
-            : [.. clean.Facets.Select(f => CountFacet(schema, rows, clean, f, zone))];
+        // The rows that match, kept only when a facet reads them too: a page alone is selected in one pass over the source.
+        IReadOnlyList<T>? matching = predicate is null ? rows : null;
+        IReadOnlyList<DataListFacetResult>? facets = null;
+        if (clean.Facets.Count > 0)
+        {
+            var results = new List<DataListFacetResult>(clean.Facets.Count);
+            foreach (var facet in clean.Facets)
+            {
+                var ownRule = facet.Mode == FacetMode.ExcludeSelf && HasRule(clean.Filter, facet.Key);
+                results.Add(ownRule
+                    ? CountFacet(schema, rows, schema.GetPredicate(clean.Filter, clean.Search, facet.Key, zone), facet)
+                    : CountFacet(schema, matching ??= Matching(rows, predicate), null, facet));
+            }
+            facets = results;
+        }
+        if (matching is not null)
+        {
+            rows = matching;
+            predicate = null;
+        }
 
         var sort = clean.Sort.Count > 0 ? clean.Sort : schema.DefaultSort;
         var sortFields = sort.Select(s => schema.TryGetField(s.Key, out var f) ? (Field: f, Rule: s) : throw new InvalidOperationException()).ToList();
@@ -40,19 +59,33 @@ public static class InMemoryDataList
         {
             case DataListPaging.Offset offset:
                 {
-                    var ordered = Order(schema, matching, sortFields, rowKeyTieBreak: schema.HasRowKey);
-                    var page = ordered.Skip(offset.Skip).Take(offset.Take).ToList();
-                    // without Count the total stays out of the result, as on a database, where it is never computed; the flags are the same either way
-                    return new DataListResult<T>(page, offset.Count ? matching.Count : null, null, facets)
+                    var order = new RowOrder<T>(schema, sortFields);
+                    List<T> page;
+                    int total;
+                    // The first pages are selected in one pass; a page deep in the list is as many rows to keep as a sort, which finds it without ordering the others.
+                    if (order.IsSorted && ((long)offset.Skip + offset.Take) * 8 <= rows.Count)
                     {
-                        HasNextPage = (long)offset.Skip + page.Count < matching.Count,
+                        page = order.Select(rows, predicate, window: null, offset.Skip + offset.Take, fromEnd: false, out total);
+                        page.RemoveRange(0, Math.Min(offset.Skip, page.Count));
+                    }
+                    else
+                    {
+                        rows = Matching(rows, predicate);
+                        total = rows.Count;
+                        page = order.Sort(rows).Skip(offset.Skip).Take(offset.Take).ToList();
+                    }
+                    // without Count the total stays out of the result, as on a database, where it is never computed; the flags are the same either way
+                    return new DataListResult<T>(page, offset.Count ? total : null, null, facets)
+                    {
+                        HasNextPage = (long)offset.Skip + page.Count < total,
                         HasPreviousPage = offset.Skip > 0,
                     };
                 }
             case DataListPaging.Cursor cursor:
-                return ExecuteCursor(schema, matching, sortFields, cursor, facets);
+                return ExecuteCursor(schema, rows, predicate, sortFields, cursor, facets);
             default:
-                return new DataListResult<T>(Order(schema, matching, sortFields, rowKeyTieBreak: schema.HasRowKey).ToList(), matching.Count, null, facets);
+                rows = Matching(rows, predicate);
+                return new DataListResult<T>(new RowOrder<T>(schema, sortFields).Sort(rows).ToList(), rows.Count, null, facets);
         }
     }
 
@@ -69,26 +102,72 @@ public static class InMemoryDataList
         };
     }
 
-    private static IEnumerable<T> Order<T>(
-        DataListSchema<T> schema,
-        IReadOnlyList<T> rows,
-        List<(DataListField<T> Field, DataListSort Rule)> sort,
-        bool rowKeyTieBreak)
+    private static IReadOnlyList<T> Matching<T>(IReadOnlyList<T> rows, Func<T, bool>? predicate) => predicate is null ? rows : rows.Where(predicate).ToList();
+
+    private static bool HasRule(DataListFilterGroup group, string key)
     {
-        IOrderedEnumerable<T>? ordered = null;
-        foreach (var (field, rule) in sort)
+        foreach (var child in group.Children)
         {
-            var comparer = new SortValueComparer(rule.Descending);
-            ordered = ordered is null ? rows.OrderBy(field.Getter, comparer) : ordered.ThenBy(field.Getter, comparer);
+            if (child is FilterRule rule ? rule.Key == key : child is DataListFilterGroup nested && HasRule(nested, key)) return true;
         }
-        if (rowKeyTieBreak)
-            ordered = ordered is null ? rows.OrderBy(schema.RowKeyValue, RowKeyComparer.Instance) : ordered.ThenBy(schema.RowKeyValue, RowKeyComparer.Instance);
-        return ordered is null ? rows : ordered;
+        return false;
+    }
+
+    /// <summary>The order of a request: the sort fields, then the row key when the schema has one, then the position in the list.</summary>
+    private sealed class RowOrder<T>
+    {
+        private readonly (RowReader<T> Reader, bool Descending)[] _levels;
+
+        public RowOrder(DataListSchema<T> schema, List<(DataListField<T> Field, DataListSort Rule)> sort)
+        {
+            var levels = sort.Select(s => (s.Field.Reader, s.Rule.Descending));
+            _levels = [.. schema.HasRowKey ? levels.Append((schema.RowKeyReader, false)) : levels];
+        }
+
+        public bool IsSorted => _levels.Length > 0;
+
+        public IEnumerable<T> Sort(IReadOnlyList<T> rows)
+        {
+            if (!IsSorted) return rows;
+            var ordered = _levels[0].Reader.OrderBy(rows, _levels[0].Descending);
+            foreach (var (reader, descending) in _levels.AsSpan(1)) ordered = reader.ThenBy(ordered, descending);
+            return ordered;
+        }
+
+        public List<T> Select(IReadOnlyList<T> rows, Func<T, bool>? match, Func<T, bool>? window, int count, bool fromEnd, out int matching) =>
+            _levels[0].Reader.Select(rows, match, window, count, _levels[0].Descending, _levels.Length > 1 ? CompareTies : null, fromEnd, out matching);
+
+        private int CompareTies(T a, T b)
+        {
+            foreach (var (reader, descending) in _levels.AsSpan(1))
+            {
+                var c = reader.Compare(a, b, descending);
+                if (c != 0) return c;
+            }
+            return 0;
+        }
+
+        /// <summary>The order of a row against the row a cursor marks: the sort values, then the row key.</summary>
+        public Func<T, int> CompareTo(object?[] values, object? key)
+        {
+            var levels = new Func<T, int>[_levels.Length];
+            for (var i = 0; i < levels.Length; i++) levels[i] = _levels[i].Reader.CompareTo(i < values.Length ? values[i] : key, _levels[i].Descending);
+            return row =>
+            {
+                foreach (var level in levels)
+                {
+                    var c = level(row);
+                    if (c != 0) return c;
+                }
+                return 0;
+            };
+        }
     }
 
     private static DataListResult<T> ExecuteCursor<T>(
         DataListSchema<T> schema,
-        IReadOnlyList<T> matching,
+        IReadOnlyList<T> rows,
+        Func<T, bool>? predicate,
         List<(DataListField<T> Field, DataListSort Rule)> sort,
         DataListPaging.Cursor cursor,
         IReadOnlyList<DataListFacetResult>? facets)
@@ -105,20 +184,7 @@ public static class InMemoryDataList
             throw new InvalidOperationException($"The row key ({keyType.Name}) cannot be carried by a cursor.");
 
         var signature = CursorPaging.Signature([.. sort.Select(s => s.Rule)]);
-        var ordered = Order(schema, matching, sort, rowKeyTieBreak: true).ToList();
-        var comparers = sort.Select(s => new SortValueComparer(s.Rule.Descending)).ToArray();
-        int? total = cursor.Count ? matching.Count : null;
-
-        // The order of a row against the row a cursor marks: the sort values, then the row key.
-        int CompareTo(T row, object?[] values, object? key)
-        {
-            for (var i = 0; i < sort.Count; i++)
-            {
-                var c = comparers[i].Compare(sort[i].Field.Getter(row), values[i]);
-                if (c != 0) return c;
-            }
-            return RowKeyComparer.Instance.Compare(schema.RowKeyValue(row), key);
-        }
+        var order = new RowOrder<T>(schema, sort);
 
         bool TryRead(string text, out object?[] values, out object? key)
         {
@@ -133,28 +199,31 @@ public static class InMemoryDataList
         // page and no cursors. Restarting at the first page would make an infinite scroll loop on the same rows forever.
         var hasAfter = !string.IsNullOrEmpty(cursor.After);
         var hasBefore = !string.IsNullOrEmpty(cursor.Before);
-        var low = 0;
-        var high = ordered.Count;
+        Func<T, int>? toAfter = null, toBefore = null;
         if (hasAfter)
         {
-            if (!TryRead(cursor.After!, out var values, out var key)) return new DataListResult<T>([], total, null, facets);
-            low = ordered.FindIndex(row => CompareTo(row, values, key) > 0);
-            if (low < 0) low = ordered.Count;
+            if (!TryRead(cursor.After!, out var values, out var key)) return EndOfWalk();
+            toAfter = order.CompareTo(values, key);
         }
         if (hasBefore)
         {
-            if (!TryRead(cursor.Before!, out var values, out var key)) return new DataListResult<T>([], total, null, facets);
-            high = ordered.FindIndex(row => CompareTo(row, values, key) >= 0);
-            if (high < 0) high = ordered.Count;
+            if (!TryRead(cursor.Before!, out var values, out var key)) return EndOfWalk();
+            toBefore = order.CompareTo(values, key);
         }
-        high = Math.Max(low, high);
+        Func<T, bool>? window = (toAfter, toBefore) switch
+        {
+            (null, null) => null,
+            (not null, null) => row => toAfter(row) > 0,
+            (null, not null) => row => toBefore(row) < 0,
+            _ => row => toAfter(row) > 0 && toBefore(row) < 0,
+        };
 
-        // Forward, the first Take rows of the window; backward, the last Take rows, still in the order of the sort.
+        // Forward, the first Take rows of the window; backward, the last Take rows, still in the order of the sort. One more row tells whether others remain.
         var backward = cursor.IsBackward;
-        var start = backward ? Math.Max(low, high - cursor.Take) : low;
-        var end = backward ? high : Math.Min(high, low + cursor.Take);
-        var page = ordered.GetRange(start, end - start);
-        var more = backward ? start > low : end < high;
+        var page = order.Select(rows, predicate, window, Math.Min(cursor.Take, int.MaxValue - 1) + 1, backward, out var matching);
+        int? total = cursor.Count ? matching : null;
+        var more = page.Count > cursor.Take;
+        if (more) page.RemoveAt(backward ? 0 : page.Count - 1);
 
         string? next = null, previous = null;
         if (page.Count > 0)
@@ -165,6 +234,8 @@ public static class InMemoryDataList
             if (backward ? hasBefore : more) next = Encode(page[^1]);
         }
         return new DataListResult<T>(page, total, next, facets) { PreviousCursor = previous };
+
+        DataListResult<T> EndOfWalk() => new([], cursor.Count ? (predicate is null ? rows.Count : rows.Count(predicate)) : null, null, facets);
     }
 
     private static bool TryParseValues<T>(
@@ -181,15 +252,9 @@ public static class InMemoryDataList
         return true;
     }
 
-    private static DataListFacetResult CountFacet<T>(DataListSchema<T> schema, IReadOnlyList<T> rows, DataListRequest request, DataListFacetRequest facet, TimeZoneInfo zone)
+    private static DataListFacetResult CountFacet<T>(DataListSchema<T> schema, IReadOnlyList<T> rows, Func<T, bool>? predicate, DataListFacetRequest facet)
     {
         schema.TryGetField(facet.Key, out var field);
-        var exclude = facet.Mode == FacetMode.ExcludeSelf ? facet.Key : null;
-        var predicate = schema.GetPredicate(request.Filter, request.Search, exclude, zone);
-
-        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        var missing = 0;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
         // Only some values: the texts a rule would match ("12.50" is the 12.5 of a number field), compared the way the options are written.
         HashSet<string>? wanted = null;
         if (facet.Values is { Count: > 0 })
@@ -200,17 +265,24 @@ public static class InMemoryDataList
                 if (TextConvert.TryParse(text, field!.Accessor.UnderlyingType, out var converted) && TextConvert.Format(converted) is { } formatted) wanted.Add(formatted);
             }
         }
+
+        if (!field!.IsCollection && field.Reader.TryCount(rows, predicate, out var byText, out var empty))
+            return FacetResults.Create(facet, wanted is null ? byText : byText.Where(o => wanted.Contains(o.Key)), empty, schema.MaxFacetBuckets);
+
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var missing = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in rows)
         {
             if (predicate is not null && !predicate(row)) continue;
             // a row counts once per distinct value, whatever the number of elements that carry it
             seen.Clear();
-            foreach (var value in field!.Values(row))
+            foreach (var value in field.Values(row))
                 if (TextConvert.Format(value) is { } text) seen.Add(text);
             if (seen.Count == 0) missing++;
             foreach (var text in seen)
             {
-                if (wanted is null || wanted.Contains(text)) counts[text] = counts.GetValueOrDefault(text) + 1;
+                if (wanted is null || wanted.Contains(text)) CollectionsMarshal.GetValueRefOrAddDefault(counts, text, out _)++;
             }
         }
 
