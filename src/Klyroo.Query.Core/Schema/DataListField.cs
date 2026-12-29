@@ -7,8 +7,9 @@ internal sealed class DataListField<T>
 {
     private Func<T, object?>? _getter;
 
-    public DataListField(string key, ValueSource source, bool sortable, DataListFilter? filter, bool storesLocalTime = false)
+    public DataListField(string key, ValueSource source, bool sortable, DataListFilter? filter, bool storesLocalTime = false, RowReader<T>? reader = null)
     {
+        _reader = reader;
         StoresLocalTime = storesLocalTime;
         Key = key;
         Source = source;
@@ -50,6 +51,11 @@ internal sealed class DataListField<T>
     public Func<T, object?> Getter => IsCollection
         ? throw new InvalidOperationException("A collection field has no single value; it cannot be sorted.")
         : _getter ??= Compile();
+
+    private RowReader<T>? _reader;
+
+    /// <summary>Orders and counts rows by the field, without boxing its values where its type is known.</summary>
+    public RowReader<T> Reader => _reader ??= RowReader<T>.Boxed(Getter);
 
     private Func<T, IEnumerable<object?>>? _values;
 

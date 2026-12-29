@@ -23,10 +23,12 @@ public sealed class DataListSchemaBuilder<T>
     private readonly List<ValueSource> _search = [];
     private Func<T, string>? _rowKey;
     private FieldAccessor? _rowKeyAccessor;
+    private RowReader<T>? _rowKeyReader;
     private Func<T, string?>? _rowLabel;
     private string? _defaultSortKey;
     private bool _defaultSortDescending;
     private FieldAccessor? _defaultSortAccessor;
+    private RowReader<T>? _defaultSortReader;
     private int _maxPageSize = 500;
     private int _maxFilterRules = 100;
     private int _maxListValues = 500;
@@ -44,6 +46,7 @@ public sealed class DataListSchemaBuilder<T>
         var read = selector.Compile();
         _rowKey = item => TextConvert.Format(read(item)) ?? "";
         _rowKeyAccessor = FieldAccessor.Create(selector);
+        _rowKeyReader = RowReader<T>.Create(selector, _rowKeyAccessor, ordinal: true);
         return this;
     }
 
@@ -68,7 +71,7 @@ public sealed class DataListSchemaBuilder<T>
     {
         ArgumentNullException.ThrowIfNull(selector);
         var accessor = FieldAccessor.Create(selector);
-        var definition = new FieldDefinition(ValueSource.Scalar(accessor));
+        var definition = new FieldDefinition(ValueSource.Scalar(accessor), RowReader<T>.Create(selector, accessor));
         configure?.Invoke(new DataListFieldBuilder<T, TProp>(definition));
         _fields.Add(definition);
         return this;
@@ -125,6 +128,7 @@ public sealed class DataListSchemaBuilder<T>
     {
         ArgumentNullException.ThrowIfNull(selector);
         _defaultSortAccessor = FieldAccessor.Create(selector);
+        _defaultSortReader = RowReader<T>.Create(selector, _defaultSortAccessor);
         _defaultSortDescending = descending;
         _defaultSortKey = null;
         return this;
@@ -203,7 +207,7 @@ public sealed class DataListSchemaBuilder<T>
             var existing = accessor.Path is null ? null : _fields.FirstOrDefault(f => !f.Source.IsCollection && f.Source.Path == accessor.Path);
             if (existing is null)
             {
-                existing = new FieldDefinition(ValueSource.Scalar(accessor));
+                existing = new FieldDefinition(ValueSource.Scalar(accessor), _defaultSortReader);
                 _fields.Add(existing);
             }
             existing.IsSortable = true;
@@ -225,7 +229,7 @@ public sealed class DataListSchemaBuilder<T>
             }
             if (def.StoresLocalTime && def.Source.Value.UnderlyingType != typeof(DateTime))
                 throw new InvalidOperationException($"The field '{key}' is a {def.Source.Value.UnderlyingType.Name}: StoresLocalTime is for DateTime fields.");
-            fields.Add(new DataListField<T>(key, def.Source, def.IsSortable, def.Filter, def.StoresLocalTime));
+            fields.Add(new DataListField<T>(key, def.Source, def.IsSortable, def.Filter, def.StoresLocalTime, def.Reader));
         }
 
         foreach (var (key, filter) in _queryFilters)
@@ -251,6 +255,7 @@ public sealed class DataListSchemaBuilder<T>
             _search,
             _rowKey,
             _rowKeyAccessor,
+            _rowKeyReader,
             _rowLabel,
             defaultSort,
             _defaultPageSize,
@@ -283,9 +288,10 @@ public sealed class DataListSchemaBuilder<T>
     }
 
     /// <summary>A field being declared, shared between the builders.</summary>
-    internal sealed class FieldDefinition(ValueSource source)
+    internal sealed class FieldDefinition(ValueSource source, RowReader<T>? reader = null)
     {
         public ValueSource Source { get; } = source;
+        public RowReader<T>? Reader { get; } = reader;
         public string? ExplicitKey { get; set; }
         public bool IsSortable { get; set; }
         public bool StoresLocalTime { get; set; }
