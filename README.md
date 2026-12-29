@@ -141,10 +141,9 @@ Clara Diaz, 42
 Alice Martin, 34
 ```
 
-Then Blazor. This component binds the `q` key of the URL to a search box. A link to `/customers?q=dan`, the Back button and the address bar all change what it shows, and an empty search leaves no key in the URL. It needs an interactive render mode.
+Then Blazor. This component binds the `q` key of the URL to a search box. A link to `/customers?q=dan`, the Back button and the address bar all change what it shows, and an empty search leaves no key in the URL. It needs an interactive render mode. `SampleData.Customers` stands for your own rows; [Getting started](https://github.com/klyroo/klyroo-query/blob/main/docs/getting-started.md) has every file.
 
 ```razor
-@namespace Samples
 @implements IDisposable
 @inject QueryState Query
 
