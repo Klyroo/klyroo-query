@@ -766,7 +766,7 @@ The test project references the three packages and, for these tests, bUnit and t
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="xunit.v3" Version="4.0.3" />
+  <PackageReference Include="xunit.v3" Version="4.0.4" />
   <PackageReference Include="bunit" Version="2.15.2" />
   <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
 </ItemGroup>
