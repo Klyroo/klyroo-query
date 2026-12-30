@@ -20,12 +20,15 @@ public sealed record Customer(
 The samples that run a request use two names from the first guide: `schema`, the `CustomerSchema.Value` declared there, and `customers`, the four customers of [Getting started](getting-started.md#3-run-a-request-in-memory).
 
 - [Describe a row type with a schema](#describe-a-row-type-with-a-schema)
+- [Load the options of a filter from a service](#load-the-options-of-a-filter-from-a-service)
 - [Run a request in memory](#run-a-request-in-memory)
 - [Answer requests from an API endpoint](#answer-requests-from-an-api-endpoint)
 - [Describe the query parameters in OpenAPI](#describe-the-query-parameters-in-openapi)
 - [Run a request on EF Core](#run-a-request-on-ef-core)
 - [Page without counting the rows](#page-without-counting-the-rows)
+- [Translate a filter for another backend](#translate-a-filter-for-another-backend)
 - [Read and write the list state as a URL](#read-and-write-the-list-state-as-a-url)
+- [Build your own list component on the query layer](#build-your-own-list-component-on-the-query-layer)
 - [Bind several query keys to one record](#bind-several-query-keys-to-one-record)
 - [Link to a state in static server rendering](#link-to-a-state-in-static-server-rendering)
 - [Write a codec for your own type](#write-a-codec-for-your-own-type)
@@ -99,7 +102,75 @@ var region = DataListFilter.Option().WithPersist();
 
 The executors read the operators, the default and the value shape. The rest (labels, options, number display, `WithFacets`, `WithOptionLimit`, `WithRemoteOptions`, `WithPersist`) are hints for an editor or a list, such as those of Klyroo.Table; the executors ignore them. `KlyDataList` stores the value of a `WithPersist` filter in the browser's `localStorage`, in the URL form of `DataListStateQuery`, and restores it when the address has no value for that filter. `WithFacets` is the exception in practice: it asks the list to request counts, and the counts come from the facets of a request.
 
+Two hints take a value of their own type. `WithNumberDisplay` says how a number editor shows its value (`DataListNumberDisplay.Input`, `Slider` or `InputAndSlider`; a slider needs `min` and `max`), and `WithOptionSort` orders the options (`DataListOptionSort.Count`, the most counted first, or `Alpha`, by label). `WithFacetMode` decides whether the counts of a filter leave out its own rule, so the other options stay visible (`FacetMode.ExcludeSelf`, the default), or keep it (`FacetMode.IncludeSelf`):
+
+```csharp
+var age = DataListFilter.Number(min: 0, max: 120, step: 1).WithNumberDisplay(DataListNumberDisplay.InputAndSlider);
+
+var country = DataListFilter.Option()
+    .WithFacets()
+    .WithFacetMode(FacetMode.IncludeSelf)
+    .WithOptionSort(DataListOptionSort.Alpha);
+```
+
+The `s` of `DataListSchema.For` is a `DataListSchemaBuilder<T>`, and the `f` of a field is a `DataListFieldBuilder<T, TProp>` (`DataListCollectionFieldBuilder<T, TProp>` for a collection, which has no `Sortable`). Name them to share a part of a schema between row types:
+
+```csharp
+public interface IAudited
+{
+    DateTimeOffset CreatedAt { get; }
+}
+
+public static class AuditedFields
+{
+    // Every audited row sorts and filters on its creation date the same way.
+    public static DataListSchemaBuilder<T> Audited<T>(this DataListSchemaBuilder<T> schema) where T : IAudited =>
+        schema.Field(row => row.CreatedAt, Created).DefaultLayout(DataListLayout.Table);
+
+    private static void Created<T>(DataListFieldBuilder<T, DateTimeOffset> field) =>
+        field.Sortable().Filter(DataListFilter.Date().WithLabel("Created"));
+}
+```
+
+`DefaultLayout` is the layout a list starts with, `DataListLayout.Table` unless you choose `DataListLayout.Grid`.
+
 The schema also bounds what a request can ask for: `DefaultPageSize` (50 unless set), `MaxPageSize` (500), `MaxFilterRules` (100), `MaxListValues` (500) and `MaxFacetBuckets` (1000), each with a method on the builder.
+
+## Load the options of a filter from a service
+
+Goal: offer thousands of options (every customer, every city) without sending them all to the browser.
+
+`WithRemoteOptions` gives an option filter a `DataListOptionsProvider`, which the filter editor of Klyroo.Table calls for each page of options and each search. The optional `DataListOptionsResolver` returns the labels of values that no loaded page holds, such as the ones a link restores:
+
+```csharp
+using Klyroo.Query;
+
+public sealed record City(string Id, string Name);
+
+public sealed class CityOptions(IReadOnlyList<City> cities)
+{
+    public DataListFilter Filter => DataListFilter.Option().WithRemoteOptions(LoadAsync, ResolveAsync, pageSize: 20, minLength: 2);
+
+    private ValueTask<DataListOptionsPage> LoadAsync(DataListOptionsRequest request, CancellationToken cancellationToken)
+    {
+        // Search is trimmed, and empty until the user types.
+        var matches = cities.Where(c => c.Name.Contains(request.Search, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        var page = matches.Skip(request.Skip).Take(request.Take).Select(c => new DataListFilterOption(c.Id, c.Name)).ToList();
+
+        return ValueTask.FromResult(new DataListOptionsPage(page, HasMore: request.Skip + page.Count < matches.Count));
+    }
+
+    // Labels the values of a link (?f.city=par,lyo) before any page is loaded.
+    private ValueTask<IReadOnlyList<DataListFilterOption>> ResolveAsync(IReadOnlyList<string> values, CancellationToken cancellationToken) =>
+        ValueTask.FromResult<IReadOnlyList<DataListFilterOption>>(
+            [.. cities.Where(c => values.Contains(c.Id)).Select(c => new DataListFilterOption(c.Id, c.Name))]);
+}
+```
+
+- A `DataListOptionsRequest` carries both kinds of paging. A source that pages by position reads `Skip` and `Take`. One that pages with a token reads `Cursor`, the `NextCursor` of the `DataListOptionsPage` before.
+- The token is cancelled when a newer search replaces the request. An exception shows an error with a retry button in the editor.
+- A value the resolver leaves out shows as it is.
+- `filter.RemoteOptions` gives the settings back (a `DataListRemoteOptions`: `Provider`, `Resolver`, `PageSize`, `MinLength`), for an editor of your own.
 
 ## Run a request in memory
 
@@ -128,6 +199,8 @@ foreach (var option in page.Facets![0].Options)
 ```
 
 The filter is a tree: an AND group holding an `age` range and an OR group. A range with a missing bound (`new FilterValue.Range(new FilterValue.Number(30), null)`) is open on that side.
+
+Each facet of the result has a list of `DataListFacetOption`, a value and the number of rows that have it.
 
 What the in-memory executor does:
 
@@ -498,6 +571,52 @@ DataListResult<OrderRow> result = schema.ToResult(request, page);
 
 The code of `QueryOrdersAsync` in [Run a request on EF Core](#run-a-request-on-ef-core) needs no change: it counts only when `WantsTotal` is true. `ExecuteInMemory` leaves `TotalCount` out the same way and sets the same flags, and the JSON form of the paging is `{ "type": "offset", "skip": 50, "take": 25, "count": false }`; a request without `count` is counted, as before.
 
+## Translate a filter for another backend
+
+Goal: send the filter of a request to a source that is neither a collection nor an `IQueryable`: a search engine, a stored procedure, the API of another service.
+
+A filter is a tree of `DataListFilterNode`: a `FilterRule` is one condition, and a `DataListFilterGroup` joins its children with a `FilterCombinator`, `And` or `Or`. Walk it with a `switch`:
+
+```csharp
+using System.Globalization;
+using Klyroo.Query;
+
+public static class FilterText
+{
+    // status is any of [Active, Closed] and (age is at least 30 or tag is "vip")
+    public static string Describe(DataListFilterNode node) => node switch
+    {
+        DataListFilterGroup { Children.Count: 0 } => "everything",
+        DataListFilterGroup { Combinator: FilterCombinator.Or } any => "(" + string.Join(" or ", any.Children.Select(Describe)) + ")",
+        DataListFilterGroup all => string.Join(" and ", all.Children.Select(Describe)),
+        FilterRule rule => $"{rule.Key} {rule.Operator} {Describe(rule.Value)}",
+        _ => throw new NotSupportedException($"Unknown filter node {node.GetType().Name}."),
+    };
+
+    private static string Describe(FilterValue? value) => value switch
+    {
+        null => "",
+        FilterValue.Text text => $"\"{text.Value}\"",
+        FilterValue.List list => $"[{string.Join(", ", list.Values)}]",
+        FilterValue.Boolean boolean => boolean.Value ? "true" : "false",
+        FilterValue.Number number => number.Value.ToString(CultureInfo.InvariantCulture),
+        FilterValue.Date date => date.Value.ToString("O", CultureInfo.InvariantCulture),
+        FilterValue.Moment moment => moment.Value.ToString("O", CultureInfo.InvariantCulture),
+        FilterValue.Range range => $"{Describe(range.From)}..{Describe(range.To)}",
+    };
+}
+```
+
+`FilterValue` is a closed hierarchy: in C# 15 the compiler knows that the `switch` above names every kind of value, and refuses a `_` arm. In C# 14 (.NET 10) it warns that the `switch` may miss a case (CS8509): add `_ => throw new NotSupportedException()` there.
+
+Three points keep a translation correct:
+
+- Translate the result of `schema.Sanitize(request)`, not the request itself: the keys, the operators and the shapes of the values are then the ones the schema allows.
+- `schema.FieldInfos` says what each key is, and `Filter?.Kind` of a field is its `FilterKind` (`Text`, `Option`, `Boolean`, `Number` or `Date`), which decides how a backend compares it.
+- Pass values as parameters of your backend, never as text joined into a query.
+
+Return the rows as a `DataListResult<T>` from a `DataListProvider<T>`, and a list does not see the difference with the other sources.
+
 ## Read and write the list state as a URL
 
 Goal: turn the state of a list into query keys for a link or an address bar, and read it back, with no Blazor involved.
@@ -582,6 +701,19 @@ foreach (DataListFieldInfo field in schema.FieldInfos)
     // A numeric field as a number, for a total; false for text, dates, collections and nulls.
     if (schema.TryReadNumber(row, field.Key, out decimal number)) total += number;
 }
+```
+
+Claim the prefix first, so that a second list with the same one fails with a message instead of overwriting the keys of the first. `Claim` returns a `QueryClaim`. Dispose it with the component:
+
+```csharp
+private QueryClaim? _claim;
+
+protected override void OnInitialized() => _claim = Query.Claim("customers", owner: "customer list");
+
+// Two components may swap places in one render: the conflict is only certain once it is over.
+protected override void OnAfterRender(bool firstRender) => _claim?.ThrowIfConflicted();
+
+public void Dispose() => _claim?.Dispose();
 ```
 
 `Snapshot` returns a copy, so a later write does not change it, and the empty prefix returns every key. `DataListSchema.DefaultFieldKey(e => e.Department.Name)` gives the key a field gets when the schema does not name one (`department.name`). For a GET form that submits a filter, `DataListStateQuery.FilterParameterName(key, op, filter)` names the field (`f.status`, or `f.status.isNot` for a non-default operator), `EscapeValue` writes a value the reader takes back unchanged, and `IncludeEmptyToken` is the value of the "include empty rows" field. `DataListSchema<T>.FormatField`, `TryReadNumber`, `CompareField` and `LocalInstants` also exist for the Klyroo packages: they are hidden from IntelliSense and may change without notice. `DataListFieldInfo.HasStructuredValue` says whether a field holds numbers, dates, times, GUIDs or booleans (text a person did not type, which a spreadsheet export need not guard against formulas).
@@ -722,7 +854,12 @@ public sealed class MoneyCodec : IQueryCodec<Money>
 QueryValue<Money> max = query.Bind("max", new MoneyCodec(), new Money(0m, "EUR"), rendererInfo);
 ```
 
-The built-in codecs in `QueryCodecs` are `String`, `Int32`, `Int64`, `Decimal`, `Double`, `Boolean`, `DateOnly`, `DateTimeOffset`, `Enum<T>`, and the combinators `Array<T>`, `Range<T>` and `Optional<T>`. Numbers and dates use the invariant culture, so a URL means the same on every machine, and the codec also serves an API that parses the URLs the components write. Combinators compose: `QueryCodecs.Array(QueryCodecs.Int32)` writes `1,2,3`, and `QueryCodecs.Range(QueryCodecs.DateOnly)` writes `2026-01-01..` for a range with no upper end.
+The built-in codecs in `QueryCodecs` are `String`, `Int32`, `Int64`, `Decimal`, `Double`, `Boolean`, `DateOnly`, `DateTimeOffset`, `Enum<T>`, and the combinators `Array<T>`, `Range<T>` and `Optional<T>`. Numbers and dates use the invariant culture, so a URL means the same on every machine, and the codec also serves an API that parses the URLs the components write. Combinators compose: `QueryCodecs.Array(QueryCodecs.Int32)` writes `1,2,3`, and `QueryCodecs.Range(QueryCodecs.DateOnly)` writes `2026-01-01..` for a range with no upper end. The value of a range codec is a `QueryRange<T>`:
+
+```csharp
+QueryValue<QueryRange<DateOnly>> period = query.Bind(
+    "period", QueryCodecs.Range(QueryCodecs.DateOnly), new QueryRange<DateOnly>(null, null), rendererInfo);
+```
 
 ## Filter dates in the user's time zone
 
@@ -767,7 +904,7 @@ The test project references the three packages and, for these tests, bUnit and t
 ```xml
 <ItemGroup>
   <PackageReference Include="xunit.v3" Version="4.0.4" />
-  <PackageReference Include="bunit" Version="2.15.2" />
+  <PackageReference Include="bunit" Version="2.16.3" />
   <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
 </ItemGroup>
 ```

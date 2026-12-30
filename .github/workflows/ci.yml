@@ -46,6 +46,13 @@ jobs:
             grep -q '<IsAotCompatible>true</IsAotCompatible>' "$core" || continue
             dotnet build "$core" -c Release -p:EnableAotAnalyzer=true -p:EnableTrimAnalyzer=true --nologo
           done
+      - name: Install the NativeAOT toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Publish and run the headless example with NativeAOT
+        # The example checks its own results and exits with 1 when one is wrong.
+        run: |
+          dotnet publish examples/AotQueryExample -c Release -r linux-x64 -p:PublishAot=true --nologo
+          examples/AotQueryExample/bin/Release/net11.0/linux-x64/publish/AotQueryExample
       - name: Formatting report
         run: dotnet format Klyroo.Query.slnx --verify-no-changes --no-restore --include src/ tests/ examples/
       - name: Pack
