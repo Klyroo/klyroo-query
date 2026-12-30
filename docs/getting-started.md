@@ -208,6 +208,7 @@ Three details of that component are worth knowing:
 
 ## Next steps
 
+- A complete program to run from a clone of the repository, `dotnet run --project examples/AotQueryExample`: [`AotQueryExample`](https://github.com/Klyroo/klyroo-query/tree/main/examples/AotQueryExample) shows filters, facets, cursor paging and a state read back from a URL, over rows in memory.
 - [Guides](guides.md): schemas in depth, an API endpoint, EF Core, cursor paging, custom codecs, time zones and tests.
 - [Concepts](concepts.md): how schema, request, state and result relate, and how `QueryState` follows the URL.
 - [Platforms](platforms.md): render modes, .NET MAUI and NativeAOT.
