@@ -4,11 +4,11 @@ A typed query model for data lists in .NET. It describes search, filter, sort, p
 
 [![CI](https://github.com/klyroo/klyroo-query/actions/workflows/ci.yml/badge.svg)](https://github.com/klyroo/klyroo-query/actions/workflows/ci.yml)
 [![NuGet](https://img.shields.io/nuget/vpre/Klyroo.Query.svg)](https://www.nuget.org/packages/Klyroo.Query)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/klyroo/klyroo-query/blob/main/LICENSE) [![Docs](https://img.shields.io/badge/docs-query.klyroo.xyz-ff4154)](https://query.klyroo.xyz/) [![Good first issues](https://img.shields.io/github/issues/Klyroo/klyroo-query/good%20first%20issue?label=good%20first%20issues&color=7057ff)](https://github.com/Klyroo/klyroo-query/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/klyroo/klyroo-query/blob/main/LICENSE) [![Docs](https://img.shields.io/badge/docs-query.klyroo.xyz-ff4154)](https://query.klyroo.xyz/) [![Discord](https://img.shields.io/badge/discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://klyroo.xyz/discord/) [![Good first issues](https://img.shields.io/github/issues/Klyroo/klyroo-query/good%20first%20issue?label=good%20first%20issues&color=7057ff)](https://github.com/Klyroo/klyroo-query/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
 
 [![The Klyroo.Query playground: knobs for a search, filter rules, sorts and paging on the left, the rows of 200 sample employees that match in the middle, and the request as C# on the right](https://raw.githubusercontent.com/Klyroo/klyroo-query/main/.github/assets/playground-light.png)](https://klyroo.xyz/playground/query/)
 
-**[Documentation](https://query.klyroo.xyz/)** · **[Open the playground](https://klyroo.xyz/playground/query/)** · [Getting started](docs/getting-started.md) · [Guides](docs/guides.md) · [Contributing](CONTRIBUTING.md)
+**[Documentation](https://query.klyroo.xyz/)** · **[Open the playground](https://klyroo.xyz/playground/query/)** · [Getting started](docs/getting-started.md) · [Guides](docs/guides.md) · [Contributing](CONTRIBUTING.md) · **[Discord](https://klyroo.xyz/discord/)**
 
 You describe a row type once, with a schema built from lambda expressions. A request (filter tree, sort, search, paging, facets) is plain data that serializes to JSON, runs against an in-memory list or an `IQueryable` with the same operators, and has a URL form that survives a round trip. The engine, `Klyroo.Query.Core`, has no UI or ASP.NET Core dependency and runs wherever .NET 10 or .NET 11 runs; `Klyroo.Query` adds `QueryState`, which keeps Blazor components in sync with the query string.
 
@@ -224,6 +224,7 @@ Klyroo.Query is built in the open, and a contribution of any size helps, from a 
 - **Pick a [good first issue](https://github.com/Klyroo/klyroo-query/issues?q=is%3Aopen+label%3A%22good+first+issue%22).** Each one names the files to touch and how to check the result, and you can ask questions on the issue itself.
 - **Pin down a documented behavior with a test.** Some behaviors the guides promise have no test yet: `QueryGroup<TRecord>` (prefixed keys, defaults left out of the URL, a key claimed twice) and the day boundaries of a date filter in a time zone are two of them. A test in `tests/Klyroo.Query.Tests` is a complete pull request.
 - **Improve the documentation.** Every page of [query.klyroo.xyz](https://query.klyroo.xyz/) has an "Edit this page" link to its Markdown file in `docs/`.
+- **Join the community on [Discord](https://klyroo.xyz/discord/).** Ask for help, show what you build with Klyroo, and talk with the people who write it.
 - **Report what surprised you.** A bug report with a minimal reproduction, or a question in [Discussions](https://github.com/Klyroo/klyroo-query/discussions), shows us where the library or its docs fall short.
 
 [CONTRIBUTING.md](https://github.com/klyroo/klyroo-query/blob/main/CONTRIBUTING.md) walks you from a fresh clone to an open pull request, with a map of the code. Please follow the [code of conduct](https://github.com/klyroo/klyroo-query/blob/main/CODE_OF_CONDUCT.md), and report security issues privately as described in [SECURITY.md](https://github.com/klyroo/klyroo-query/blob/main/SECURITY.md).
