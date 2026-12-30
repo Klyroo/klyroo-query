@@ -29,7 +29,7 @@ For anything larger than a bug fix (a new operator, a new filter kind, a change 
 
    ```bash
    mkdir klyroo && cd klyroo
-   for r in ui query table form dashboard display spreadsheet guides agent hotkey stack; do
+   for r in ui query db table form dashboard display spreadsheet guides agent hotkey stack; do
      git clone https://github.com/klyroo/klyroo-$r.git
    done
    cd klyroo-query
@@ -154,7 +154,7 @@ A maintainer reviews every pull request. Expect questions about the public API, 
 
 ## Versioning and releases
 
-Klyroo.Query follows [Semantic Versioning](https://semver.org/). While the version is `0.x`, minor versions may contain breaking changes, always listed in the changelog. [Versioning and migration](https://github.com/Klyroo/klyroo-stack/blob/main/docs/versioning.md) has the full policy: what the promise covers and how an API is removed. Packing compares the public API with the last release (`Directory.Build.targets`) and fails on a break: after a release, set `PackageValidationBaselineVersion` to it. The version lives in `build/Version.props` (`VersionPrefix` / `VersionSuffix`) and is the same in the eleven Klyroo repositories, which release together. Maintainers release by bumping it in each of them, moving the `Unreleased` changelog entries under the new version, and running `build/tag-release.sh` from klyroo-stack: it checks that every repository is clean, on an up-to-date `main`, at that version and with a changelog section for it, then `--tag` creates the `v<version>` tags without pushing them. Pushing the tags starts the release workflows. Klyroo.Query references no sibling repository; the workflow checks that the tag matches the version, builds, tests, packs, and waits for approval before publishing to NuGet and creating the GitHub Release.
+Klyroo.Query follows [Semantic Versioning](https://semver.org/). While the version is `0.x`, minor versions may contain breaking changes, always listed in the changelog. [Versioning and migration](https://github.com/Klyroo/klyroo-stack/blob/main/docs/versioning.md) has the full policy: what the promise covers and how an API is removed. Packing compares the public API with the last release (`Directory.Build.targets`) and fails on a break: after a release, set `PackageValidationBaselineVersion` to it. The version lives in `build/Version.props` (`VersionPrefix` / `VersionSuffix`) and is the same in the twelve Klyroo repositories, which release together. Maintainers release by bumping it in each of them, moving the `Unreleased` changelog entries under the new version, and running `build/tag-release.sh` from klyroo-stack: it checks that every repository is clean, on an up-to-date `main`, at that version and with a changelog section for it, then `--tag` creates the `v<version>` tags without pushing them. Pushing the tags starts the release workflows. Klyroo.Query references no sibling repository; the workflow checks that the tag matches the version, builds, tests, packs, and waits for approval before publishing to NuGet and creating the GitHub Release.
 
 ## Issues
 
