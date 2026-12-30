@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A versioning policy, [Versioning and migration](https://github.com/Klyroo/klyroo-stack/blob/main/docs/versioning.md): what the version number promises from `1.0.0`, how an API is removed, and what to change when you upgrade.
+- Two guides, and a place in a guide for every public type.
+- Packing compares the public API with the last release on NuGet and fails when a member is gone or changed.
+- CI publishes `examples/AotQueryExample` with NativeAOT and runs it.
+
 ## [0.1.0-preview.4]
 
 ### Changed

@@ -4,7 +4,7 @@
 
 ## Klyroo.Query.Core
 
-Static classes and extensions (6) · Classes (12) · Records (28) · Interfaces (1) · Enums (9) · Delegates (3)
+Static classes and extensions (5) · Classes (12) · Records (28) · Interfaces (1) · Enums (9) · Delegates (3)
 
 ### Static classes and extensions
 
@@ -52,17 +52,6 @@ Runs a `DataListRequest` against an in-memory list: search, filter tree, stable 
 | :--- | :--- | :--- |
 | `static ExecuteInMemory<T>(DataListSchema<T> schema, IEnumerable<T> items, DataListRequest request)` | `DataListResult<T>` | Executes a request. The request is first passed through `DataListSchema.Sanitize`. Query-only filters are skipped. Rows with a null along a field path (`e.Department.Name` with no department) are read as empty rather than throwing. |
 | `static InMemoryProvider<T>(DataListSchema<T> schema, IEnumerable<T> items)` | `DataListProvider<T>` | A `DataListProvider` over a list, for a data list whose rows are in memory. |
-
-#### `LocalInstants`
-
-`Klyroo.Query` · service
-
-This type exists for the Klyroo packages (Klyroo.Table uses it in its filter editor) and is not meant for application code; it may change without notice. The instant of a local day and time in a time zone, with one rule for the two cases a wall clock does not name one instant. The server (the day and unit bounds of `DateUnit`), the filter editor of the data list and the reading of a posted date-time field all use it, so they cannot disagree on a day that starts in a gap.
-
-| Method | Returns | Description |
-| :--- | :--- | :--- |
-| `static At(DateTime local, TimeZoneInfo zone)` | `DateTimeOffset` | The instant of `local` (the wall clock in `zone`; its kind is ignored). A time in the gap of a clock change (02:15 when the clocks go from 02:00 to 03:00, or the whole of 2011-12-30 in Pacific/Apia) is the instant the clocks resume after the gap, so a day that starts in a gap starts when the clocks resume. An ambiguous time (02:30 when the clocks go back from 03:00 to 02:00) is the earlier instant, so the end bound of a range that falls in the repeated hour stops at its first pass. |
-| `static At(DateOnly day, TimeOnly time, TimeZoneInfo zone)` | `DateTimeOffset` | The instant of a local day and time, see `LocalInstants.At`. |
 
 #### `QueryableDataList`
 
@@ -354,12 +343,8 @@ The schema of a row type `T`: a `DataListSchema` that can also read a row's key 
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
-| `CompareField(T first, T second, string key)` | `int` | Compares two rows by a field in the order a sort on that field gives: strings in natural order, numbers and dates by value, nulls last. Returns 0 for a key that is not a field of the schema and for a collection field. This member exists for the Klyroo packages and is not meant for application code; it may change without notice. |
-| `FormatField(T item, string key, string? format, IFormatProvider? provider)` | `string?` | The text of a field for a row, null-safe along its path (a null `Department` gives `null`, not an exception): a number, date or other `IFormattable` value is formatted with `format` and `provider`, anything else with `ToString()`. The elements of a collection field are formatted one by one and joined by commas. Returns `null` for a null value and for a key that is not a field of the schema. This member exists for the Klyroo packages (the data list reads its cells with it) and is not meant for application code; it may change without notice. |
 | `GetRowKey(T item)` | `string` | The stable key of a row, as text (invariant culture). |
 | `GetRowLabel(T item)` | `string?` | The label that names a row for accessibility ("Select Alice"), or `null`. |
-| `HasStructuredValueFor(T item, string key)` | `bool` | Whether the value of a field for a row is a number, date, time, GUID or boolean, the text of which the type writes and a person does not type. It follows `DataListFieldInfo.HasStructuredValue`, except for a field declared `Object`, where the runtime type of the value decides (a null is not structured). Returns `false` for a key that is not a field of the schema. This member exists for the Klyroo packages and is not meant for application code; it may change without notice. |
-| `TryReadNumber(T item, string key, out decimal value)` | `bool` | Reads a numeric field for a row as a `Decimal`, for a total or an average. Returns `false` for a key that is not a field of the schema, a field that is not a number (text, date, boolean, enum), a collection field, a null value, and a `Double` that is not finite or does not fit a decimal. This member exists for the Klyroo packages and is not meant for application code; it may change without notice. |
 
 #### `DataListSchemaBuilder<T>`
 
@@ -966,17 +951,29 @@ The 15 comparison operators of a filter rule. Each filter kind allows a subset (
 
 Loads the options of an option filter from a remote source, one page at a time. The token is cancelled when a newer search replaces the request (a late answer is ignored anyway). An exception shows an error with a retry button in the editor.
 
+```csharp
+delegate ValueTask<DataListOptionsPage> DataListOptionsProvider(DataListOptionsRequest request, CancellationToken cancellationToken);
+```
+
 #### `DataListOptionsResolver`
 
 `Klyroo.Query` · delegate
 
 Returns the options of values that no loaded page holds (a value restored from the address, whose page was never loaded), so that a tag and an editor can show their labels. Values it cannot find may be left out: they show as they are.
 
+```csharp
+delegate ValueTask<IReadOnlyList<DataListFilterOption>> DataListOptionsResolver(IReadOnlyList<string> values, CancellationToken cancellationToken);
+```
+
 #### `DataListProvider<T>`
 
 `Klyroo.Query` · delegate
 
 Loads a page of rows for a request. The same shape for an in-memory list, an EF query or an HTTP call.
+
+```csharp
+delegate ValueTask<DataListResult<T>> DataListProvider<T>(DataListRequest request, CancellationToken cancellationToken);
+```
 
 ## Klyroo.Query.EntityFrameworkCore
 
