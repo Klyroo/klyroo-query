@@ -12,7 +12,7 @@ You do not need to write C# to make a difference here, and none of these needs p
 | Add a test | `tests/Klyroo.Query.Tests` (xUnit, bUnit for `QueryState`, EF Core on SQLite) | Some behaviors the guides promise have no test: `QueryGroup<TRecord>` has none, and no test checks the day boundaries of a date filter in a time zone or `StoresLocalTime()`. A test that pins one down is always welcome. |
 | Improve the docs | `README.md` and `docs/` | Every page of [query.klyroo.xyz](https://query.klyroo.xyz/) links to its source with "Edit this page". A clearer sentence, a missing step or a fixed example all count. |
 | Add a codec | `src/Klyroo.Query.Core/Codecs/QueryCodecs.cs` | A codec for a common value type turns a URL key into a typed value. It must round-trip, use the invariant culture and return `false` instead of throwing on bad input. |
-| Help someone else | [Discussions](https://github.com/Klyroo/klyroo-query/discussions) and open issues | Reproducing a reported bug, or answering a question you know the answer to, saves a maintainer time. |
+| Help someone else | [Discord](https://klyroo.xyz/discord/), [Discussions](https://github.com/Klyroo/klyroo-query/discussions) and open issues | Reproducing a reported bug, or answering a question you know the answer to, saves a maintainer time. |
 
 For anything larger than a bug fix (a new operator, a new filter kind, a change of the URL form or of behavior), open an issue or a discussion first so the design is agreed before you write code. That conversation avoids a pull request that cannot be merged as written.
 
@@ -162,7 +162,7 @@ Klyroo.Query follows [Semantic Versioning](https://semver.org/). While the versi
 - **Feature**: use the feature template and describe the problem before the solution.
 - **Documentation**: use the documentation template, with the page and what is wrong or missing.
 - **Security**: never in a public issue; follow [SECURITY.md](./SECURITY.md).
-- **Question**: use [GitHub Discussions](https://github.com/Klyroo/klyroo-query/discussions).
+- **Question**: ask on [Discord](https://klyroo.xyz/discord/) for a quick answer, or in [GitHub Discussions](https://github.com/Klyroo/klyroo-query/discussions) when the answer should stay findable.
 
 ## Recognition
 
