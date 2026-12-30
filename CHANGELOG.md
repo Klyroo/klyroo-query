@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Two guides, and a place in a guide for every public type.
 - Packing compares the public API with the last release on NuGet and fails when a member is gone or changed.
 - CI publishes `examples/AotQueryExample` with NativeAOT and runs it.
+- The getting started guide points to `examples/AotQueryExample`.
 
 ## [0.1.0-preview.4]
 
