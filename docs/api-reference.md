@@ -1023,6 +1023,7 @@ A claim on a prefix of the query keys, or on the keys of a group. Dispose it to 
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
+| `CheckAfterRender()` | `void` | Throws when another component of the page still holds the prefix. Call it from `OnAfterRender`: the render that created the component is over and the component it replaces, if any, is disposed. In `OnInitialized` it is too early to tell. |
 | `Dispose()` | `void` | Releases the claim. |
 | `ThrowIfConflicted()` | `void` | Throws when this claim turned out to overlap one that is still alive once the render that created it was over. |
 
@@ -1039,7 +1040,7 @@ A record whose properties are query keys, read and written together: one write i
 
 | Event | Type | Description |
 | :--- | :--- | :--- |
-| `Changed` | `Action?` | Raised when a property of the group changes, through a write or through the URL. It runs on the thread that raised the change: from a component, use `InvokeAsync` before rendering. |
+| `Changed` | `Action?` | Raised when a property of the group changes, through a write or through the URL, and when another component turns out to use a key of the group: the next use then throws (`QueryGroup.ThrowIfConflicted`). It runs on the thread that raised the change: from a component, use `InvokeAsync` before rendering. |
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
@@ -1048,7 +1049,7 @@ A record whose properties are query keys, read and written together: one write i
 | `HrefWith(TRecord value)` | `string` | The URL of the current page with the properties of `value` written, for a link in static server rendering. |
 | `Set(TRecord value)` | `bool` | Writes every property of `value` in one change, with the history of the group. A property equal to its default is removed. |
 | `Set(TRecord value, QueryHistory history)` | `bool` | Writes every property of `value` in one change. |
-| `ThrowIfConflicted()` | `void` | Throws when a key of this group is also used by a claim that outlived the page change this group was created in (see `QueryState.Claim`). Every use of the group calls it. |
+| `ThrowIfConflicted()` | `void` | Throws when a key of this group is also used by another component that is still there once the render that created this group is over (see `QueryState.Claim`). Every use of the group calls it. |
 | `Update(Func<TRecord, TRecord> change, QueryHistory? history = null)` | `bool` | Changes the current record with `change` and writes it, for example `g.Update(f => f with { Page = 1 }, QueryHistory.Push)`. |
 
 #### `QueryState`
@@ -1068,7 +1069,7 @@ The query string of the current URL as state: read it, change it, follow it when
 | Method | Returns | Description |
 | :--- | :--- | :--- |
 | `Bind<T>(string key, IQueryCodec<T> codec, T defaultValue, RendererInfo renderer, QueryHistory history = Replace)` | `QueryValue<T>` | Binds one query key to a typed value. See `QueryValue`. |
-| `Claim(string prefix, string owner)` | `QueryClaim` | Declares that a component owns a prefix of the query keys (`users` owns `users.q`, `users.p`), or all of them with the empty prefix. A second claim of the same prefix throws and names both owners. A claim that meets one made before the last change of page (a layout, a page reused for another route parameter) is judged once the render that is under way has finished and the previous page is disposed: `QueryClaim.ThrowIfConflicted` then reports it (`QueryGroup` calls it on every use). |
+| `Claim(string prefix, string owner)` | `QueryClaim` | Declares that a component owns a prefix of the query keys (`users` owns `users.q`, `users.p`), or all of them with the empty prefix. Two components that claim the same prefix are a mistake, reported with an error that names both owners. In a static render the second claim throws. An interactive renderer creates a component before it disposes the one it replaces (a new `@key`, another branch of an `@if`, a page reused for another route parameter), so there the second claim is judged once the render is over: call `QueryClaim.CheckAfterRender` from `OnAfterRender` (`QueryGroup` checks on every use). |
 | `Dispose()` | `void` | Stops following the URL. The scope does it at its end. |
 | `FlushAsync()` | `Task` | Sends the changes made so far to the URL now instead of after the current handler yields. Useful before leaving the page by another means; the changes of a handler normally need no call. |
 | `Get(string key)` | `string?` | The first value of a query key, including the writes of the current handler that have not reached the URL yet; null when the key is absent. |

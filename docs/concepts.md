@@ -95,7 +95,7 @@ How it behaves:
 - **Reads include pending writes.** `Get` and `QueryValue<T>.Value` return what the URL will hold, so a component sees its own write immediately.
 - **Own navigations are recognized.** `QueryState` remembers what it sent, so the `LocationChanged` that comes back is not reported as an external change. A URL reached any other way (Back, a link, the address bar) wins and notifies subscribers of the keys that changed.
 - **A cancelled navigation rolls back.** If a `NavigationLock` cancels a navigation of this service, no event comes back; after a few seconds the state shown returns to what the URL holds.
-- **Ownership is explicit.** A component declares the keys it owns (`Claim`, or implicitly through `Group`), and a second owner of the same keys throws with both names. This turns two components fighting over `?p=` into an error at startup.
+- **Ownership is explicit.** A component declares the keys it owns (`Claim`, or implicitly through `Group`), and a second owner of the same keys throws with both names. This turns two components fighting over `?p=` into an error at startup. A component that replaces another one, for example with a new `@key`, takes its keys over.
 - **Defaults stay out of the URL.** `QueryValue<T>` and `QueryGroup<TRecord>` write nothing for a value equal to its default, so the URL of an untouched page is clean.
 
 ## Render modes and where writes can happen

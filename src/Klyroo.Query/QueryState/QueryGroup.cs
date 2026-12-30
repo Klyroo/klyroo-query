@@ -28,18 +28,18 @@ public sealed class QueryGroup<TRecord> : IDisposable where TRecord : class
         _known = defaultValue;
         _prefix = prefix ?? "";
         History = history;
-        _claim = state.ClaimKeys(_prefix, owner);
+        _claim = state.ClaimKeys(_prefix, owner, () => Changed?.Invoke());
         _subscription = state.Subscribe(_prefix, OnKeysChanged);
     }
 
-    /// <summary>Throws when a key of this group is also used by a claim that outlived the page change this group was created in (see <see cref="QueryState.Claim"/>). Every use of the group calls it.</summary>
+    /// <summary>Throws when a key of this group is also used by another component that is still there once the render that created this group is over (see <see cref="QueryState.Claim"/>). Every use of the group calls it.</summary>
     /// <exception cref="InvalidOperationException">The conflict, naming both owners.</exception>
     public void ThrowIfConflicted() => _claim.ThrowIfConflicted();
 
     /// <summary>The history of changes made through <see cref="Set(TRecord)"/> and <see cref="Update"/> without a history of their own.</summary>
     public QueryHistory History { get; }
 
-    /// <summary>Raised when a property of the group changes, through a write or through the URL. It runs on the thread that raised the change: from a component, use <c>InvokeAsync</c> before rendering.</summary>
+    /// <summary>Raised when a property of the group changes, through a write or through the URL, and when another component turns out to use a key of the group: the next use then throws (<see cref="ThrowIfConflicted"/>). It runs on the thread that raised the change: from a component, use <c>InvokeAsync</c> before rendering.</summary>
     public event Action? Changed;
 
     /// <summary>
