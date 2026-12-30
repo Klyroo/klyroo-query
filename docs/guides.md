@@ -708,10 +708,17 @@ Claim the prefix first, so that a second list with the same one fails with a mes
 ```csharp
 private QueryClaim? _claim;
 
-protected override void OnInitialized() => _claim = Query.Claim("customers", owner: "customer list");
+protected override void OnInitialized()
+{
+    Query.UseRenderer(RendererInfo);
+    _claim = Query.Claim("customers", owner: "customer list");
+}
 
-// Two components may swap places in one render: the conflict is only certain once it is over.
-protected override void OnAfterRender(bool firstRender) => _claim?.ThrowIfConflicted();
+// Blazor creates a component with a new @key before it disposes the old one: a conflict is only certain once the render is over.
+protected override void OnAfterRender(bool firstRender)
+{
+    if (firstRender) _claim?.CheckAfterRender();
+}
 
 public void Dispose() => _claim?.Dispose();
 ```
@@ -785,7 +792,7 @@ Points to notice:
 - `Update` reads the current record, applies your function and writes it. The history argument decides whether the Back button undoes the change: `Replace` (the default) rewrites the current entry, which suits typing, and `QueryHistory.Push` adds an entry, which suits a page or an applied filter.
 - Writes made in one event handler, before it first yields to the renderer, merge into one navigation. If any write of the batch asks for `Push`, the whole batch pushes.
 - A key that is absent or that the codec cannot read gives the default: `?customers.p=abc` shows page 1.
-- A group claims its keys. A second group or `Claim` that uses one of the same keys throws an `InvalidOperationException` that names both owners, which catches two components that would fight over a key. Dispose the group with the component: that releases its keys.
+- A group claims its keys. A second group or `Claim` that uses one of the same keys throws an `InvalidOperationException` that names both owners (at once in a static render, on the first use after the render in an interactive one), which catches two components that would fight over a key. Dispose the group with the component: that releases its keys.
 
 A handler that writes and then navigates to another page (`Query.Set(...); Navigation.NavigateTo("/details/5")`) loses the write: the navigation wins, because the write belonged to the page being left.
 

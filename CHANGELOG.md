@@ -14,6 +14,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Packing compares the public API with the last release on NuGet and fails when a member is gone or changed.
 - CI publishes `examples/AotQueryExample` with NativeAOT and runs it.
 - The getting started guide points to `examples/AotQueryExample`.
+- `QueryClaim.CheckAfterRender()`, to call from `OnAfterRender`: it throws when another component of the page still holds the prefix.
+
+### Changed
+
+- In an interactive render, `QueryState.Claim` no longer throws for a prefix that is taken: the conflict is reported once the render is over, by `CheckAfterRender` or `ThrowIfConflicted`, and by a `QueryGroup` on its next use (it raises `Changed` first, so the component renders again). A component that claims a prefix itself should call `CheckAfterRender`. A static render, prerendering included, still throws at once.
+
+### Fixed
+
+- A component that replaces another one with the same query keys on the same page (a new `@key`, another branch of an `@if`) no longer fails with "already claimed": Blazor creates the new component before it disposes the old one.
 
 ## [0.1.0-preview.4]
 

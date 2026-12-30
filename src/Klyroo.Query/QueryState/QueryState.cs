@@ -215,14 +215,15 @@ public sealed class QueryState : IDisposable
 
     /// <summary>
     /// Declares that a component owns a prefix of the query keys (<c>users</c> owns <c>users.q</c>, <c>users.p</c>), or all of them with the
-    /// empty prefix. A second claim of the same prefix throws and names both owners. A claim that meets one made before the last change of page
-    /// (a layout, a page reused for another route parameter) is judged once the render that is under way has finished and the previous page is
-    /// disposed: <see cref="QueryClaim.ThrowIfConflicted"/> then reports it (<see cref="QueryGroup{TRecord}"/> calls it on every use).
+    /// empty prefix. Two components that claim the same prefix are a mistake, reported with an error that names both owners.
+    /// In a static render the second claim throws. An interactive renderer creates a component before it disposes the one it replaces (a new
+    /// <c>@key</c>, another branch of an <c>@if</c>, a page reused for another route parameter), so there the second claim is judged once the render
+    /// is over: call <see cref="QueryClaim.CheckAfterRender"/> from <c>OnAfterRender</c> (<see cref="QueryGroup{TRecord}"/> checks on every use).
     /// </summary>
     /// <param name="prefix">The prefix, or the empty text.</param>
     /// <param name="owner">A name for the claiming component, used in the message.</param>
     /// <returns>Dispose it to release the prefix.</returns>
-    /// <exception cref="InvalidOperationException">The prefix is already claimed on this page.</exception>
+    /// <exception cref="InvalidOperationException">The prefix is already claimed on this page, and the renderer is not known to be interactive (<see cref="UseRenderer"/>).</exception>
     public QueryClaim Claim(string prefix, string owner)
     {
         ArgumentNullException.ThrowIfNull(prefix);
@@ -231,7 +232,7 @@ public sealed class QueryState : IDisposable
     }
 
     /// <summary>A claim on keys added one by one (what a group does): two claims conflict when they share a key.</summary>
-    internal QueryClaim ClaimKeys(string prefix, string owner) => AddClaim(new QueryClaim(this, prefix, owner, wholePrefix: false));
+    internal QueryClaim ClaimKeys(string prefix, string owner, Action onConflict) => AddClaim(new QueryClaim(this, prefix, owner, wholePrefix: false) { OnConflict = onConflict });
 
     private QueryClaim AddClaim(QueryClaim claim)
     {
@@ -254,7 +255,8 @@ public sealed class QueryState : IDisposable
         }
     }
 
-    // Throws for a conflict with a claim of this page, which cannot be a page on its way out; defers one with an older claim until the render is over.
+    // An interactive renderer may be about to dispose the owner of the other claim: the verdict waits until the render is over. A static render hardly ever replaces a
+    // component and has no later moment to report the conflict: it throws, unless the page changed since.
     private void CheckClaim(QueryClaim claim, string? key)
     {
         foreach (var other in _claims)
@@ -263,7 +265,7 @@ public sealed class QueryState : IDisposable
             var message = shared is null
                 ? $"{(claim.Prefix.Length == 0 ? "the empty prefix" : $"the prefix '{claim.Prefix}'")} of the query string is already claimed by '{other.Owner}', and '{claim.Owner}' claims it too: give one of them another prefix (for example UrlKey=\"...\"), or turn the URL sync of one of them off."
                 : $"the query key '{shared}' is used by '{other.Owner}' and by '{claim.Owner}': give one of them another prefix or another key, or turn the URL sync of one of them off.";
-            if (other.Generation == _generation) throw new InvalidOperationException(char.ToUpperInvariant(message[0]) + message[1..]);
+            if (_interactive != true && other.Generation == _generation) throw new InvalidOperationException(char.ToUpperInvariant(message[0]) + message[1..]);
             _deferredClaims.Add((claim, other, message));
             if (!_claimCheckScheduled)
             {
@@ -276,18 +278,37 @@ public sealed class QueryState : IDisposable
     private async Task VerifyClaimsAfterYieldAsync()
     {
         await Task.Yield();
+        List<QueryClaim> conflicted = [];
         lock (_gate)
         {
             _claimCheckScheduled = false;
-            foreach (var (claim, other, message) in _deferredClaims)
+            foreach (var deferred in _deferredClaims)
             {
-                if (!other.Released && !claim.Released)
-                {
-                    claim.Conflict = new InvalidOperationException(char.ToUpperInvariant(message[0]) + message[1..]);
-                }
+                if (Judge(deferred)) conflicted.Add(deferred.Claim);
             }
             _deferredClaims.Clear();
         }
+        foreach (var claim in conflicted) claim.OnConflict?.Invoke();
+    }
+
+    // The render is over: what the component replaced is disposed, so a claim that still meets another one is a conflict.
+    internal void JudgeClaim(QueryClaim claim)
+    {
+        lock (_gate)
+        {
+            foreach (var deferred in _deferredClaims)
+            {
+                if (deferred.Claim == claim) Judge(deferred);
+            }
+        }
+    }
+
+    private static bool Judge((QueryClaim Claim, QueryClaim Other, string Message) deferred)
+    {
+        var (claim, other, message) = deferred;
+        if (other.Released || claim.Released) return false;
+        claim.Conflict = new InvalidOperationException(char.ToUpperInvariant(message[0]) + message[1..]);
+        return true;
     }
 
     /// <summary>Binds one query key to a typed value. See <see cref="QueryValue{T}"/>.</summary>
@@ -574,11 +595,25 @@ public sealed class QueryClaim : IDisposable
 
     internal volatile Exception? Conflict;
 
+    // Called when the claim turned out to be in conflict, for an owner that would not ask before its next use.
+    internal Action? OnConflict { get; init; }
+
     /// <summary>Throws when this claim turned out to overlap one that is still alive once the render that created it was over.</summary>
     /// <exception cref="InvalidOperationException">The conflict, naming both owners.</exception>
     public void ThrowIfConflicted()
     {
         if (Conflict is { } conflict) throw new InvalidOperationException(conflict.Message);
+    }
+
+    /// <summary>
+    /// Throws when another component of the page still holds the prefix. Call it from <c>OnAfterRender</c>: the render that created the component is
+    /// over and the component it replaces, if any, is disposed. In <c>OnInitialized</c> it is too early to tell.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The conflict, naming both owners.</exception>
+    public void CheckAfterRender()
+    {
+        _state.JudgeClaim(this);
+        ThrowIfConflicted();
     }
 
     internal void AddKey(string key) => _state.AddClaimKey(this, key);

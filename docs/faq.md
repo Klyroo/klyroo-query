@@ -30,9 +30,9 @@ Troubleshooting, known limitations and frequent questions. Each troubleshooting 
 
 ### The prefix '...' of the query string is already claimed by '...'
 
-**Symptom.** Creating a group or claiming a prefix throws `InvalidOperationException` naming two owners, or, in a component that survived a page change, `ThrowIfConflicted` throws on first use.
+**Symptom.** Creating a group or claiming a prefix throws `InvalidOperationException` naming two owners, or, in an interactive render, the first use of the group or `CheckAfterRender` throws it.
 
-**Cause.** Two components use the same query key or prefix on one page. A `Claim` owns a prefix (and every key under `prefix.`); a `QueryGroup` owns the keys you `Add`. Two claims conflict when they overlap. A claim that meets one made before the last change of page is judged after the render and the disposal of the previous page, so a layout or a page reused for another route parameter does not throw while the old page is still disposing.
+**Cause.** Two components use the same query key or prefix on one page. A `Claim` owns a prefix (and every key under `prefix.`); a `QueryGroup` owns the keys you `Add`. Two claims conflict when they overlap. Blazor creates a component before it disposes the one it replaces, so an interactive render judges a claim once it is over: a component with a new `@key`, another branch of an `@if` or a page reused for another route parameter takes the keys over without an error.
 
 **Fix.** Give one of the components another prefix or key. If you hold the claim in a component, dispose it with the component so the next page can reuse the prefix.
 

@@ -84,9 +84,9 @@ public sealed class QueryGroupTests : BunitContext
     public void Duplicate_key_claim_throws_naming_both_owners_and_disposing_frees_the_key()
     {
         var (_, qs) = Setup();
-        var first = CreateCustomerGroup(qs, owner: "MainCustomers", prefix: "customers");
+        var first = CreateCustomerGroup(qs, owner: "MainCustomers", renderer: Static, prefix: "customers");
 
-        using (var second = qs.Group(DefaultFilter, "SidebarCustomers", Interactive, "customers"))
+        using (var second = qs.Group(DefaultFilter, "SidebarCustomers", Static, "customers"))
         {
             var error = Assert.Throws<InvalidOperationException>(() =>
                 second.Add("p", f => f.Page, (f, v) => f with { Page = v }, QueryCodecs.Int32));

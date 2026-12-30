@@ -246,8 +246,10 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
         Assert.DoesNotContain("q=", href);
 
         using var claim1 = qs.Claim("deals", "TableA");
-        claim1.ThrowIfConflicted();
-        Assert.Throws<InvalidOperationException>(() => qs.Claim("deals", "TableB"));
+        claim1.CheckAfterRender();
+        using var claim2 = qs.Claim("deals", "TableB");
+        Assert.Throws<InvalidOperationException>(claim2.CheckAfterRender);
+        claim1.CheckAfterRender();
     }
 
     [Fact]
