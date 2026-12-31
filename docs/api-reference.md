@@ -4,7 +4,7 @@
 
 ## Klyroo.Query.Core
 
-Static classes and extensions (5) · Classes (12) · Records (28) · Interfaces (1) · Enums (9) · Delegates (3)
+Static classes and extensions (5) · Classes (13) · Records (33) · Interfaces (4) · Enums (10) · Delegates (3)
 
 ### Static classes and extensions
 
@@ -33,14 +33,21 @@ Converts a `DataListState` to and from URL query keys, as plain functions (no Bl
 | :--- | :--- | :--- |
 | `const IncludeEmptyToken = "~"` | `string` | The bare token that means "include empty rows" in the text of a filter rule (`~`). |
 
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `static DefaultCodec` | `IDataListUrlCodec` | The default built-in URL codec using `DataListQueryOptions.Default`. |
+
 | Method | Returns | Description |
 | :--- | :--- | :--- |
+| `static CreateCodec(DataListQueryOptions options)` | `IDataListUrlCodec` | Creates an `IDataListUrlCodec` configured with `options`. |
 | `static EscapeValue(string value)` | `string` | Writes one value into the text of a filter rule: `,` `~` and `%` become `%2C` `%7E` `%25`, so that a form field holds a value the reader takes back unchanged. |
 | `static FilterParameterName(string key, FilterOperator op, DataListFilter? filter = null)` | `string` | The name, without the list prefix, of the query key that carries the rule of a filter: `f.status` for the default operator of the filter, `f.status.isNot` for another one. A form that submits a filter as GET fields uses it, so its fields are the keys `DataListStateQuery.FromQuery` reads. |
-| `static FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix = null)` | `DataListState` | Reads a state from query keys. Starts from the schema defaults, so an empty query gives `DataListSchema.DefaultState`. Never throws on bad input: unknown filter keys, operators the filter does not allow, values that do not parse, unknown or repeated sort keys and an unknown layout are dropped (the default applies); the page is clamped to 1..`DataListState.MaxPage` and the page size to 1..`DataListSchema.MaxPageSize`. |
-| `static FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix, string? timeZone)` | `DataListState` | `DataListStateQuery.FromQuery` for a request that has a time zone: a date-time in a filter value without an offset (`2026-11-05T14:00`, what the `datetime-local` field of a static form posts) is the wall clock of that zone, not UTC. A date (`2026-11-05`) and a value with an offset do not depend on it. |
+| `static FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix = null)` | `DataListState` | Reads a state from query keys. Starts from the schema defaults, so an empty query gives `DataListSchema.DefaultState`. Never throws on bad input. |
+| `static FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix, string? timeZone)` | `DataListState` | `DataListStateQuery.FromQuery` for a request that has a time zone. |
+| `static FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, DataListQueryOptions options, string? prefix = null, string? timeZone = null)` | `DataListState` | Reads a state from query keys using `options` (including optional compact OR-group decoding or a custom `IDataListUrlCodec`). |
 | `static OperatorName(FilterOperator op)` | `string` | The name of an operator in a query key: its name in camelCase (`isAnyOf`). |
 | `static ToQuery(DataListState state, DataListSchema schema, string? prefix = null)` | `IReadOnlyDictionary<string, string>` | Writes the keys of a state that differ from the defaults. Rules the schema does not accept are left out, so the result always reads back. |
+| `static ToQuery(DataListState state, DataListSchema schema, DataListQueryOptions options, string? prefix = null)` | `IReadOnlyDictionary<string, string>` | Writes the keys of a state using `options` (including optional compact OR-group encoding or a custom `IDataListUrlCodec`). |
 
 #### `InMemoryDataList`
 
@@ -57,12 +64,14 @@ Runs a `DataListRequest` against an in-memory list: search, filter tree, stable 
 
 `Klyroo.Query` · service
 
-Applies a `DataListRequest` to an `IQueryable` of any provider (EF Core, for one) without referencing it: the filter tree, the search, the sort and the paging become `Queryable` operators the provider translates to SQL. The caller runs the queries (`CountAsync`, `ToListAsync`), so the package needs no EF reference.
+Applies a `DataListRequest` to an `IQueryable` of any provider (EF Core, for one) without referencing it: the filter tree, the search, the sort and the paging become `Queryable` operators the provider translates to SQL. The caller runs the queries (`CountAsync`, `ToListAsync`, or via `IAsyncQueryExecutor`), so the package needs no EF reference.
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
-| `static Apply<T>(DataListSchema<T> schema, IQueryable<T> source, DataListRequest request)` | `DataListQuery<T>` | Builds the queries of a request. The request is first passed through `DataListSchema.Sanitize`, and query-only filters are skipped (read them with `DataListSchema.QueryFilterRules` and apply them to `source` before this call). Rows are ordered by the sort (the schema default when the request has none), nulls last in both directions, then by the row key when the schema has one, so that pages never repeat or skip a row. Cursor paging is a keyset `WHERE` over the sort values and the row key. Without a row key, rows that tie on the sort (or every row, when there is no sort) come in an order the database chooses, which can change between two queries, so offset pages can repeat or skip them: declare `RowKey` for a list read from a database. |
+| `static Apply<T>(DataListSchema<T> schema, IQueryable<T> source, DataListRequest request)` | `DataListQuery<T>` | Builds the queries of a request. The request is first passed through `DataListSchema.Sanitize`, and query-only filters are skipped (read them with `DataListSchema.QueryFilterRules` and apply them to `source` before this call). Rows are ordered by the sort (the schema default when the request has none), nulls last unless `DataListNullOrder.DatabaseDefault` or `DataListFieldBuilder.NotNull` applies, then by the row key when the schema has one, so that pages never repeat or skip a row. Cursor paging is a keyset `WHERE` over the sort values and the row key. |
+| `static ExecuteAsync<T>(DataListSchema<T> schema, IQueryable<T> source, DataListRequest request, IAsyncQueryExecutor executor, CancellationToken cancellationToken = default)` | `ValueTask<DataListResult<T>>` | Executes `request` asynchronously against `source` using `executor`: runs the page query, runs the count query only when `DataListQuery.WantsTotal` is `true`, runs any requested facet queries, and returns the assembled `DataListResult`. |
 | `static FacetQueries<T>(DataListSchema<T> schema, IQueryable<T> source, DataListRequest request)` | `IReadOnlyList<DataListFacetQuery<T>>` | The count queries of the requested facets (the sanitized ones: option and boolean fields), one per facet, for the caller to run. A facet counts the rows that match the search and the filters, leaving out the facet's own filter in the default `FacetMode.ExcludeSelf` mode. |
+| `static ToProvider<T>(DataListSchema<T> schema, IQueryable<T> source, IAsyncQueryExecutor executor)` | `DataListProvider<T>` | Creates a `DataListProvider` backed by `source` and `executor`. |
 | `static ToResult<T>(DataListSchema<T> schema, DataListRequest request, IReadOnlyList<T> pageRows, int? totalCount = null, IReadOnlyList<DataListFacetResult>? facets = null)` | `DataListResult<T>` | The `DataListResult` of an offset or unpaged request from what the caller loaded: the rows of `DataListQuery.Page`, the count of `DataListQuery.Matching` and the facets (`DataListFacetQuery.ToResult`). Without a count (`Offset.Count` `false`) the extra row of the page is removed and sets `DataListResult.HasNextPage`. |
 | `static ToResult<T>(DataListSchema<T> schema, DataListRequest request, IReadOnlyList<DataListRow<T>> rows, int? totalCount = null, IReadOnlyList<DataListFacetResult>? facets = null)` | `DataListResult<T>` | The `DataListResult` of any request from the rows of `DataListQuery.Rows`. With cursor paging the extra row is removed, the rows of a backward page are put back in the order of the sort, and `DataListResult.NextCursor` and `DataListResult.PreviousCursor` are made from the sort values and the key that the database returned for the last and the first row of the page. |
 
@@ -140,6 +149,7 @@ The options of one field, passed to `DataListSchemaBuilder.Field`.
 | :--- | :--- | :--- |
 | `Filter(DataListFilter filter)` | `DataListFieldBuilder<T, TProp>` | Gives the field a filter. The filter kind must suit the type of the field (text on a string, number on a numeric type, and so on). |
 | `Key(string key)` | `DataListFieldBuilder<T, TProp>` | Overrides the stable key. Needed for fields that are not a plain member path. |
+| `NotNull(bool notNull = true)` | `DataListFieldBuilder<T, TProp>` | Declares that this field is never null in the database (for example a `NOT NULL` `String` column). When set, `QueryableDataList` omits `CASE WHEN col IS NULL THEN 1 ELSE 0 END` ordering prefixes and null-flag branches in keyset cursor predicates so SQL indexes on the column can be used directly. |
 | `Sortable(bool sortable = true)` | `DataListFieldBuilder<T, TProp>` | Lets requests sort by this field. |
 | `StoresLocalTime(bool localTime = true)` | `DataListFieldBuilder<T, TProp>` | Declares that the `DateTime` values of this field are wall-clock times in the time zone of the request, not UTC. Only for `DateTime` fields. |
 
@@ -203,7 +213,7 @@ The definition of a filter: its kind, the operators it allows, its default opera
 
 `Klyroo.Query` · class · inherits `JsonSerializerContext`
 
-System.Text.Json source-generated metadata for the wire records (request, filter tree, values, facets, state), so they serialize without reflection and survive trimming. Polymorphic types carry a `type` discriminator; enums are strings; names are camelCase. `DataListResult` is generic: declare `[JsonSerializable(typeof(DataListResult<MyRow>))]` in the context of your own app, which can reuse these types.
+System.Text.Json source-generated metadata for the wire records (request, filter tree, values, facets, summaries, state), so they serialize without reflection and survive trimming. Polymorphic types carry a `type` discriminator; enums are strings; names are camelCase. `DataListResult` is generic: declare `[JsonSerializable(typeof(DataListResult<MyRow>))]` in the context of your own app, which can reuse these types.
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
@@ -220,11 +230,14 @@ System.Text.Json source-generated metadata for the wire records (request, filter
 | `DataListSearch` | `JsonTypeInfo<DataListSearch>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `DataListSort` | `JsonTypeInfo<DataListSort>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `DataListState` | `JsonTypeInfo<DataListState>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `DataListSummaryEntry` | `JsonTypeInfo<DataListSummaryEntry>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `Date` | `JsonTypeInfo<FilterValue.Date>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `DateOnly` | `JsonTypeInfo<DateOnly>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `DateRange` | `JsonTypeInfo<FilterValue.DateRange>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `DateTimeOffset` | `JsonTypeInfo<DateTimeOffset>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `Decimal` | `JsonTypeInfo<decimal>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `static Default` | `DataListJsonContext` | The default `JsonSerializerContext` associated with a default `JsonSerializerOptions` instance. |
+| `DictionaryStringDataListSummaryEntry` | `JsonTypeInfo<Dictionary<string, DataListSummaryEntry>>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `DictionaryStringDictionaryStringString` | `JsonTypeInfo<Dictionary<string, Dictionary<string, string>>>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `DictionaryStringString` | `JsonTypeInfo<Dictionary<string, string>>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `FacetMode` | `JsonTypeInfo<FacetMode>` | Defines the source generated JSON serialization contract metadata for a given type. |
@@ -234,6 +247,8 @@ System.Text.Json source-generated metadata for the wire records (request, filter
 | `FilterValue` | `JsonTypeInfo<FilterValue>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `FilterValueBoolean` | `JsonTypeInfo<FilterValue.Boolean>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `Int32` | `JsonTypeInfo<int>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `Int64` | `JsonTypeInfo<long>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `IReadOnlyDictionaryStringDataListSummaryEntry` | `JsonTypeInfo<IReadOnlyDictionary<string, DataListSummaryEntry>>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `IReadOnlyListDataListFacetOption` | `JsonTypeInfo<IReadOnlyList<DataListFacetOption>>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `IReadOnlyListDataListFacetRequest` | `JsonTypeInfo<IReadOnlyList<DataListFacetRequest>>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `IReadOnlyListDataListFilterNode` | `JsonTypeInfo<IReadOnlyList<DataListFilterNode>>` | Defines the source generated JSON serialization contract metadata for a given type. |
@@ -242,11 +257,16 @@ System.Text.Json source-generated metadata for the wire records (request, filter
 | `IReadOnlyListString` | `JsonTypeInfo<IReadOnlyList<string>>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `List` | `JsonTypeInfo<FilterValue.List>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `Moment` | `JsonTypeInfo<FilterValue.Moment>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `MomentRange` | `JsonTypeInfo<FilterValue.MomentRange>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `None` | `JsonTypeInfo<DataListPaging.None>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `NullableDateOnly` | `JsonTypeInfo<DateOnly?>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `NullableDateTimeOffset` | `JsonTypeInfo<DateTimeOffset?>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `NullableDecimal` | `JsonTypeInfo<decimal?>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `NullableInt32` | `JsonTypeInfo<int?>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `NullableInt64` | `JsonTypeInfo<long?>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `Number` | `JsonTypeInfo<FilterValue.Number>` | Defines the source generated JSON serialization contract metadata for a given type. |
+| `NumberRange` | `JsonTypeInfo<FilterValue.NumberRange>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `Offset` | `JsonTypeInfo<DataListPaging.Offset>` | Defines the source generated JSON serialization contract metadata for a given type. |
-| `Range` | `JsonTypeInfo<FilterValue.Range>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `String` | `JsonTypeInfo<string>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `StringArray` | `JsonTypeInfo<string[]>` | Defines the source generated JSON serialization contract metadata for a given type. |
 | `Text` | `JsonTypeInfo<FilterValue.Text>` | Defines the source generated JSON serialization contract metadata for a given type. |
@@ -260,7 +280,7 @@ The two queries of a request, for the caller to run: `DataListQuery.Matching` co
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `Matching` | `IQueryable<T>` | The rows that match the filter and the search, unordered and unpaged: count them to get the total. |
-| `Page` | `IQueryable<T>` | The page: `DataListQuery.Matching` sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging, and with offset paging without a count (`Offset.Count` `false`), it holds one row more than the page size, which `QueryableDataList`.ToResult uses to know that a next page exists and removes. |
+| `Page` | `IQueryable<T>` | The page: `DataListQuery.Matching` sorted (nulls last in both directions unless `DataListNullOrder.DatabaseDefault` or `NotNull()` applies, then by row key) and cut by the paging. With cursor paging, and with offset paging without a count (`Offset.Count` `false`), it holds one row more than the page size, which `QueryableDataList`.ToResult uses to know that a next page exists and removes. |
 | `Rows` | `IQueryable<DataListRow<T>>` | `DataListQuery.Page` with each row's sort values and key read by the database next to it (`DataListRow`). Load this one for cursor paging: the cursors are made from these values, not from the loaded entity, so a sort on `e.Department.Name` needs no `Include` and a projected row type needs nothing special. For offset paging or no paging, `DataListQuery.Page` is enough. A backward cursor page (`Cursor.Before`, `Cursor.FromEnd`) is read in the reverse order of the sort; `QueryableDataList`.ToResult puts it back in order. |
 | `WantsTotal` | `bool` | Whether the result carries a total: always without paging, for offset and cursor paging when the request asked (`Count`, which offset paging sets by default). Count `DataListQuery.Matching` only then: otherwise no `COUNT` query needs to run. |
 
@@ -295,6 +315,19 @@ A row of a page together with what the database computed for its cursor: the val
 | :--- | :--- | :--- |
 | `Item` (get, set) | `T` | The row. |
 
+#### `DataListRowAccessor<T>`
+
+`Klyroo.Query` · class
+
+Reads, formats, inspects and compares registered fields of a row `T` by field key, null-safely along member paths. Access an instance through `DataListSchema.Rows`.
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `CompareField(T first, T second, string key)` | `int` | Compares two rows by a field using the same ordering as a sort on that field (natural text order, value order for numbers and dates, nulls last). Returns `0` for an unknown key or a collection field. |
+| `FormatField(T item, string key, string? format = null, IFormatProvider? provider = null)` | `string?` | Formats the value of a registered field for a row, null-safe along its member path (a null navigation returns `null` rather than throwing). An `IFormattable` value is formatted with `format` and `provider`, anything else with `ToString()`. Collection fields format each non-null element and join them with `", "`. Returns `null` for a null value or an unknown key. |
+| `HasStructuredValueFor(T item, string key)` | `bool` | Reports whether the value of a field for a row is a structured type (number, date, time, GUID or boolean) whose text is generated by the type rather than typed by a person. Follows `DataListFieldInfo.HasStructuredValue`, except for fields declared as `Object` where the runtime type of the value decides (a null is not structured). Returns `false` for an unknown key. |
+| `TryReadNumber(T item, string key, out decimal value)` | `bool` | Reads a numeric field of a row as a `Decimal`, for aggregations such as sums or averages. Returns `false` for an unknown key, a non-numeric or collection field, a null value, or a floating-point value that is not finite or does not fit in a `Decimal`. |
+
 #### `DataListSchema`
 
 `Klyroo.Query` · class
@@ -307,17 +340,20 @@ Describes what a data list can do with a row type: its fields, which are sortabl
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
+| `CursorCodec` | `IDataListCursorCodec?` | The optional cursor codec configured via `DataListSchemaBuilder.CursorCodec`, or `null` for the default Base64Url JSON framing. |
 | `DefaultLayout` | `DataListLayout` | The layout when none is given. |
 | `DefaultPageSize` | `int` | The page size when none is given (50 unless set, never above `DataListSchema.MaxPageSize`). |
 | `DefaultSort` | `IReadOnlyList<DataListSort>` | The sort applied when a request has none; omitted from the URL. |
 | `DefaultState` | `DataListState` | The state with every default applied: the default filter values, sort, page 1, `DataListSchema.DefaultPageSize` and `DataListSchema.DefaultLayout`. The URL representation omits whatever equals it. |
 | `FilterKeys` | `IReadOnlyList<string>` | The keys of every filter (fields and query-only filters), in declaration order. |
+| `GuidCursorAllowed` | `bool` | Whether `Guid` fields and row keys are allowed in database keyset cursors (configured via `DataListSchemaBuilder.AllowGuidCursor`). |
 | `HasSearch` | `bool` | Whether the schema has search fields. |
 | `MaxFacetBuckets` | `int` | The most distinct options a facet keeps (1000 unless set): the ones with the highest counts, ties by value. A facet over more values is cut and marked `DataListFacetResult.Truncated`; the search among the options and the window (`Skip`, `Limit`) apply to the kept ones. In a database the cap is a `TAKE` on the group-by, so a column with millions of values never transfers them all. |
 | `MaxFilterRules` | `int` | The most filter rules `DataListSchema.Sanitize` keeps (100 unless set); later ones are dropped. Bounds the work a hostile request can ask for. |
 | `MaxListValues` | `int` | The most values `DataListSchema.Sanitize` keeps in the list of one rule (500 unless set); later ones are dropped. |
 | `MaxPageSize` | `int` | The largest page a request may ask for (500 unless set). |
 | `MaxSearchLength` | `int` | The longest text `DataListSchema.Sanitize` keeps for the search, for the value of a `contains`, `startsWith` or `endsWith` rule and for the search among the options of a facet (512 characters unless set); a longer text is cut to it (an `endsWith` value keeps its end). These texts are searched as substrings in every row, so their length multiplies the work of a request. |
+| `NullOrder` | `DataListNullOrder` | How SQL queries order null values when sorting (`DataListNullOrder.NullsLast` by default). |
 | `SortKeys` | `IReadOnlyList<string>` | The keys of the sortable fields. |
 
 | Method | Returns | Description |
@@ -334,12 +370,13 @@ Describes what a data list can do with a row type: its fields, which are sortabl
 
 `Klyroo.Query` · class · inherits `DataListSchema`
 
-The schema of a row type `T`: a `DataListSchema` that can also read a row's key and label and run requests in memory.
+The schema of a row type `T`: a `DataListSchema` that can also read a row's key, label and fields and run requests in memory.
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
-| `FieldInfos` | `IReadOnlyList<DataListFieldInfo>` | The registered fields in declaration order, described for a UI (key, sortable, collection, filter). Use `DataListSchema.FormatField` to read one for a row. |
+| `FieldInfos` | `IReadOnlyList<DataListFieldInfo>` | The registered fields in declaration order, described for a UI (key, sortable, collection, filter, non-null). Use `DataListSchema.Rows` to read or format field values. |
 | `HasRowKey` | `bool` | Whether the schema has a `RowKey`. Cursor paging needs one. |
+| `Rows` | `DataListRowAccessor<T>` | Reads, formats, inspects and compares registered fields of a row `T` by key. |
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
@@ -354,7 +391,9 @@ The fluent description of a `DataListSchema`, passed to `DataListSchema.For`.
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
+| `AllowGuidCursor(bool allow = true)` | `DataListSchemaBuilder<T>` | Opts in to allowing `Guid` sort fields and row keys in database keyset cursor paging (for example when using UUIDv7 or a database provider with deterministic GUID ordering). Disabled by default. |
 | `Collection<TElem, TProp>(Expression<Func<T, IEnumerable<TElem>?>> collection, Expression<Func<TElem, TProp>> element, Action<DataListCollectionFieldBuilder<T, TProp>>? configure = null)` | `DataListSchemaBuilder<T>` | Registers a field that reads one value from each element of a collection of the row: `.Collection(e => e.Tags, t => t.Name, f => f.Filter(DataListFilter.Option()))`. The key joins both paths in camelCase (`tags.name`). |
+| `CursorCodec(IDataListCursorCodec codec)` | `DataListSchemaBuilder<T>` | Sets a custom cursor codec (for example HMAC signing or encryption) used by both in-memory and IQueryable cursor paging. |
 | `DefaultLayout(DataListLayout layout)` | `DataListSchemaBuilder<T>` | The layout when none is given (table by default). |
 | `DefaultPageSize(int size)` | `DataListSchemaBuilder<T>` | The page size when none is given (50 by default, never above the maximum). |
 | `DefaultSort<TProp>(Expression<Func<T, TProp>> selector, bool descending = false)` | `DataListSchemaBuilder<T>` | The sort used when a request has none. The field is made sortable (and registered when missing). |
@@ -365,6 +404,7 @@ The fluent description of a `DataListSchema`, passed to `DataListSchema.For`.
 | `MaxListValues(int count)` | `DataListSchemaBuilder<T>` | The most values a sanitized request keeps in the list of one rule (500 by default). |
 | `MaxPageSize(int size)` | `DataListSchemaBuilder<T>` | The largest page a request may ask for (500 by default). |
 | `MaxSearchLength(int length)` | `DataListSchemaBuilder<T>` | The longest search, `contains`, `startsWith` or `endsWith` value and facet search a sanitized request keeps (512 characters by default); a longer text is cut. See `DataListSchema.MaxSearchLength`. |
+| `NullOrdering(DataListNullOrder nullOrder)` | `DataListSchemaBuilder<T>` | Controls how SQL queries built by `QueryableDataList` order null values when sorting. Defaults to `DataListNullOrder.NullsLast`; set `DataListNullOrder.DatabaseDefault` to omit `CASE WHEN col IS NULL` ordering prefixes and allow direct SQL index scans on nullable columns. |
 | `QueryFilter(string key, DataListFilter filter)` | `DataListSchemaBuilder<T>` | A filter that is not a field of the row: its rules reach the provider (`DataListSchema.QueryFilterRules`) but the in-memory executor never matches rows against them. Use it for server-side switches such as `archived`. |
 | `RowKey<TKey>(Expression<Func<T, TKey>> selector)` | `DataListSchemaBuilder<T>` | The stable identity of a row, used for selection and as the cursor tie-break. Converted to text in the invariant culture. |
 | `RowLabel(Func<T, string?> label)` | `DataListSchemaBuilder<T>` | The label that names a row for assistive technology ("Select Alice"). |
@@ -473,6 +513,7 @@ What a data list component needs to know about a registered field of a `DataList
 | `Filter` (init) | `DataListFilter?` | The filter of the field, or `null` when it cannot be filtered. |
 | `HasStructuredValue` (init) | `bool` | Whether the values of the field are numbers, dates, times, GUIDs or booleans: the text of such a value is produced by the type, not typed by a person, so it cannot start a spreadsheet formula. |
 | `IsCollection` (init) | `bool` | Whether the field holds several values per row (a collection); such a field has no single value to show or sort on. |
+| `IsNotNull` (init) | `bool` | Whether the field was declared non-null via `DataListFieldBuilder.NotNull`. |
 | `Key` (init) | `string` | The stable key of the field, as used in the URL and in `DataListSchema.SortKeys`. |
 | `Sortable` (init) | `bool` | Whether the field can be sorted on. |
 
@@ -484,6 +525,7 @@ A group of filter nodes combined with AND or OR. An empty group matches every ro
 
 | Constructor | Description |
 | :--- | :--- |
+| `DataListFilterGroup()` | Creates an empty AND group. |
 | `DataListFilterGroup(FilterCombinator combinator, IReadOnlyList<DataListFilterNode> children)` | Creates a group. |
 
 | Property | Type | Description |
@@ -557,6 +599,19 @@ What a `DataListOptionsProvider` is asked for: one page of options for a search.
 
 How a request pages: `Offset`, `Cursor` or `None`.
 
+#### `DataListQueryOptions`
+
+`Klyroo.Query` · record
+
+Options controlling how `DataListStateQuery` encodes and decodes URL query parameters.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `Codec` (init) | `IDataListUrlCodec?` | An optional custom URL codec. When set, `DataListStateQuery` delegates encoding and decoding to it. |
+| `static Default` | `DataListQueryOptions` | The default options: clean flat `f.<key>` rules without compact filter-group tree encoding. |
+| `EncodeFilterGroups` (init) | `bool` | When `true`, non-flat filter trees (OR groups or nested `DataListFilterGroup`s) are encoded compactly under `DataListQueryOptions.FilterTreeKey` (default `fg`), while flat AND rule lists continue to use clean `f.<key>=...` query parameters. |
+| `FilterTreeKey` (init) | `string` | The query parameter name used for compact filter-group trees when `DataListQueryOptions.EncodeFilterGroups` is `true`. Defaults to `fg`. |
+
 #### `DataListRequest`
 
 `Klyroo.Query` · record
@@ -565,6 +620,7 @@ What a data list asks a provider for: a page of rows under a sort, a filter tree
 
 | Constructor | Description |
 | :--- | :--- |
+| `DataListRequest()` | Creates an empty request with no paging, sort, filter, search, facets, or time zone. Supports object-initializer syntax. |
 | `DataListRequest(DataListPaging paging, IReadOnlyList<DataListSort> sort, DataListFilterGroup filter, DataListSearch? search = null, IReadOnlyList<DataListFacetRequest>? facets = null, string? timeZone = null)` | Creates a request. Null lists are read as empty and a null `paging` as `None`. `timeZone` is the IANA id of the user's time zone, see `DataListRequest.TimeZone`. |
 
 | Property | Type | Description |
@@ -576,6 +632,19 @@ What a data list asks a provider for: a page of rows under a sort, a filter tree
 | `Search` (init) | `DataListSearch?` | The search, if any. |
 | `Sort` (init) | `IReadOnlyList<DataListSort>` | The sort rules, most significant first; empty uses the schema default. |
 | `TimeZone` (init) | `string?` | The IANA id of the user's time zone (`Europe/Paris`), sent by the client with each request; never part of the URL state. A `Date` on a `DateTimeOffset` or `DateTime` field means that day in this zone, and hour, minute and second units are cut in it. `null`, or an id the server does not know, means UTC (`DataListSchema.Sanitize` clears unknown ids). |
+
+#### `DataListRequestOptions`
+
+`Klyroo.Query` · record
+
+Options for building a `DataListRequest` from a `DataListState` via `DataListState.ToRequest`.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `CursorPaging` (init) | `bool` | Uses keyset cursor paging (`Cursor`) instead of offset paging (`Offset`). |
+| `Facets` (init) | `IReadOnlyList<DataListFacetRequest>?` | The facets to count, or `null` for none. |
+| `IncludeCount` (init) | `bool?` | Whether the request computes `DataListResult.TotalCount`. When `null` (the default), cursor paging defaults to `false` (matching `Cursor`) and offset paging defaults to `true` (matching `Offset`). |
+| `TimeZone` (init) | `string?` | The IANA id of the user's time zone (`DataListRequest.TimeZone`), or `null` for UTC. |
 
 #### `DataListResult<T>`
 
@@ -595,6 +664,7 @@ A page of rows and what goes with it.
 | `Items` (init) | `IReadOnlyList<T>` | The rows of the page. |
 | `NextCursor` (init) | `string?` | The cursor of the last row of the page, for the page after it, or `null` when no row comes after (cursor paging only). A backward page has one when it was loaded before a cursor. |
 | `PreviousCursor` (init) | `string?` | The cursor of the first row of the page, for the page before it (`DataListPaging.Cursor.Backward(PreviousCursor, take)`), or `null` when no row comes before (cursor paging only). A forward page has one when it was loaded after a cursor; a backward page when rows remain before it. |
+| `Summaries` (init) | `IReadOnlyDictionary<string, DataListSummaryEntry>?` | Optional typed per-key aggregate summaries computed alongside the page (e.g. column totals, averages, or counts), keyed by field or column key. `null` when no summaries were computed. |
 | `TotalCount` (init) | `int?` | Rows matching the filter and search across all pages; `null` when not computed. |
 
 #### `DataListSearch`
@@ -623,18 +693,19 @@ One sort rule.
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
-| `Descending` (init) | `bool` | Sort from the largest to the smallest. Nulls always sort last. |
+| `Descending` (init) | `bool` | Sort from the largest to the smallest. Nulls sort last unless the schema uses `DataListNullOrder.DatabaseDefault`. |
 | `Key` (init) | `string` | The key of a sortable field. |
 
 #### `DataListState`
 
 `Klyroo.Query` · record
 
-The state of a data list as the user left it: search, filters, sort, page, page size, layout and, for cursor paging, the cursor (and, paging backward, the cursor the page ends before). Immutable. `DataListStateQuery` converts it to and from URL query keys.
+The state of a data list as the user left it: search, filters (flat AND rules or a nested `DataListFilterGroup` tree), sort, page, page size, layout and, for cursor paging, the cursor (and, paging backward, the cursor the page ends before). Immutable. `DataListStateQuery` converts it to and from URL query keys.
 
 | Constructor | Description |
 | :--- | :--- |
-| `DataListState(string search, IReadOnlyList<FilterRule> filters, IReadOnlyList<DataListSort> sort, int page, int pageSize, DataListLayout layout, string? cursor = null)` | Creates a state. Null lists are read as empty. |
+| `DataListState()` | Creates a state with initial defaults: empty search, no filters or sort, page 1, page size 50, table layout. Supports object-initializer syntax. |
+| `DataListState(string? search, IReadOnlyList<FilterRule>? filters, IReadOnlyList<DataListSort>? sort, int page = 1, int pageSize = 50, DataListLayout layout = Table, string? cursor = null, string? before = null, DataListFilterGroup? filterGroup = null)` | Creates a state. Null lists are read as empty. |
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
@@ -644,7 +715,9 @@ The state of a data list as the user left it: search, filters, sort, page, page 
 | :--- | :--- | :--- |
 | `Before` (init) | `string?` | Paging backward in cursor mode (`cb`): the cursor of the row the page ends before (`DataListResult.PreviousCursor` of the page that was on screen), or `null` to page forward from `DataListState.Cursor`. `DataListState.ToRequest` then asks for `Cursor.Backward`. A state usually holds one of the two; with both, the page holds the rows between them. |
 | `Cursor` (init) | `string?` | The cursor of the current page in cursor mode (`c`), `null` on the first page. |
-| `Filters` (init) | `IReadOnlyList<FilterRule>` | The filter rules, combined with AND (`f.<key>`). |
+| `EffectiveFilter` | `DataListFilterGroup` | The effective filter tree represented by this state: `DataListState.FilterGroup` when set, otherwise an AND group of `DataListState.Filters`. |
+| `FilterGroup` (init) | `DataListFilterGroup?` | An optional filter tree (supporting OR groups and nested `DataListFilterGroup`s). When `null`, `DataListState.Filters` combined with AND is used. Setting this updates `DataListState.Filters` to the flat rule view when the group is a flat AND group (or empty otherwise). |
+| `Filters` (init) | `IReadOnlyList<FilterRule>` | The flat filter rules combined with AND (`f.<key>`). Setting this replaces any `DataListState.FilterGroup` with a flat AND rule list. When `DataListState.FilterGroup` holds a flat AND group, this returns its rules; when `DataListState.FilterGroup` holds an OR or nested group, this is empty. |
 | `static Initial` | `DataListState` | The state with nothing applied: empty search, no filters or sort, page 1, 50 rows, table layout. |
 | `Layout` (init) | `DataListLayout` | The layout (`l`). |
 | `Page` (init) | `int` | The 1-based page (`p`). |
@@ -654,7 +727,26 @@ The state of a data list as the user left it: search, filters, sort, page, page 
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
-| `ToRequest(bool cursorPaging = false, IReadOnlyList<DataListFacetRequest>? facets = null, string? timeZone = null)` | `DataListRequest` | Builds the request for this state: offset paging at `DataListState.Page`, or cursor paging with `DataListState.Cursor` when `cursorPaging` is set (backward, before `DataListState.Before`, when it is set). `timeZone` is the IANA id of the browser's time zone (`DataListRequest.TimeZone`); it comes from the client at request time, not from the state. |
+| `ToRequest(DataListRequestOptions options)` | `DataListRequest` | Builds the request for this state using `options`. |
+| `ToRequest(bool cursorPaging = false, IReadOnlyList<DataListFacetRequest>? facets = null, string? timeZone = null, bool? includeCount = null)` | `DataListRequest` | Builds the request for this state: offset paging at `DataListState.Page`, or cursor paging with `DataListState.Cursor` when `cursorPaging` is set (backward, before `DataListState.Before`, when it is set). When `includeCount` is `null`, cursor paging defaults to `Count = false` and offset paging defaults to `Count = true`. `timeZone` is the IANA id of the browser's time zone (`DataListRequest.TimeZone`); it comes from the client at request time, not from the state. |
+
+#### `DataListSummaryEntry`
+
+`Klyroo.Query` · record
+
+A typed aggregate summary value for a field or column, returned in `DataListResult.Summaries` so remote providers can deliver footer sums, averages, counts or formatted labels in a single round-trip without boxing to `Object`.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `Count` (init) | `long?` | An integer count aggregate, or `null` when not a count. |
+| `Number` (init) | `decimal?` | A numeric aggregate value (sum, average, min, max), or `null` when not numeric. |
+| `Text` (init) | `string?` | A pre-formatted or textual summary value, or `null` when none. |
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `static FromCount(long value)` | `DataListSummaryEntry` | Creates a count summary entry. |
+| `static FromNumber(decimal value)` | `DataListSummaryEntry` | Creates a numeric summary entry. |
+| `static FromText(string value)` | `DataListSummaryEntry` | Creates a text summary entry. |
 
 #### `FilterValue.Date`
 
@@ -669,6 +761,21 @@ A calendar day. On `DateTimeOffset` and `DateTime` fields it is that day in the 
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `Value` (init) | `DateOnly` | The day. |
+
+#### `FilterValue.DateRange`
+
+`Klyroo.Query` · record · inherits `FilterValue`
+
+An inclusive range of calendar days, with either bound optional.
+
+| Constructor | Description |
+| :--- | :--- |
+| `DateRange(DateOnly? From, DateOnly? To)` | An inclusive range of calendar days, with either bound optional. |
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `From` (init) | `DateOnly?` | The inclusive first day, or `null` for none. |
+| `To` (init) | `DateOnly?` | The inclusive last day, or `null` for none. |
 
 #### `FilterRule`
 
@@ -691,7 +798,7 @@ One condition on a field (or on a query-only filter, see `DataListSchemaBuilder.
 
 `Klyroo.Query` · record
 
-The value of a `FilterRule`. A closed hierarchy: `Text`, `Number`, `Boolean`, `Date` (a calendar day), `Moment` (an instant, for hour, minute and second granularity), `List` and `Range`.
+The value of a `FilterRule`. A closed hierarchy: `Text`, `Number`, `Boolean`, `Date` (a calendar day), `Moment` (an instant, for hour, minute and second granularity), `List`, `NumberRange`, `DateRange` and `MomentRange`.
 
 #### `FilterValue.List`
 
@@ -721,6 +828,21 @@ An instant. A date filter matches the whole hour, minute or second (the filter's
 | :--- | :--- | :--- |
 | `Value` (init) | `DateTimeOffset` | The instant, with its offset. |
 
+#### `FilterValue.MomentRange`
+
+`Klyroo.Query` · record · inherits `FilterValue`
+
+An inclusive range of instants (for hour, minute or second granularity), with either bound optional.
+
+| Constructor | Description |
+| :--- | :--- |
+| `MomentRange(DateTimeOffset? From, DateTimeOffset? To)` | An inclusive range of instants (for hour, minute or second granularity), with either bound optional. |
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `From` (init) | `DateTimeOffset?` | The inclusive start instant, or `null` for none. |
+| `To` (init) | `DateTimeOffset?` | The inclusive end instant, or `null` for none. |
+
 #### `DataListPaging.None`
 
 `Klyroo.Query` · record · inherits `DataListPaging`
@@ -744,6 +866,21 @@ A number. Always a `Decimal` so that every numeric field type compares exactly.
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `Value` (init) | `decimal` | The number. |
+
+#### `FilterValue.NumberRange`
+
+`Klyroo.Query` · record · inherits `FilterValue`
+
+An inclusive numeric range, with either bound optional.
+
+| Constructor | Description |
+| :--- | :--- |
+| `NumberRange(decimal? From, decimal? To)` | An inclusive numeric range, with either bound optional. |
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `From` (init) | `decimal?` | The inclusive lower bound, or `null` for none. |
+| `To` (init) | `decimal?` | The inclusive upper bound, or `null` for none. |
 
 #### `DataListPaging.Offset`
 
@@ -781,21 +918,6 @@ A range of values with either end optional, as `QueryCodecs.Range` reads and wri
 | `From` (init) | `T?` | The lower end, or null for no lower bound. |
 | `To` (init) | `T?` | The upper end, or null for no upper bound. |
 
-#### `FilterValue.Range`
-
-`Klyroo.Query` · record · inherits `FilterValue`
-
-A range with inclusive bounds, either of which may be missing. Bounds are `Number`, `Date` or `Moment`.
-
-| Constructor | Description |
-| :--- | :--- |
-| `Range(FilterValue? From, FilterValue? To)` | A range with inclusive bounds, either of which may be missing. Bounds are `Number`, `Date` or `Moment`. |
-
-| Property | Type | Description |
-| :--- | :--- | :--- |
-| `From` (init) | `FilterValue?` | The lower bound, or `null` for none. |
-| `To` (init) | `FilterValue?` | The upper bound, or `null` for none. |
-
 #### `FilterValue.Text`
 
 `Klyroo.Query` · record · inherits `FilterValue`
@@ -811,6 +933,39 @@ A string.
 | `Value` (init) | `string` | The text. |
 
 ### Interfaces
+
+#### `IAsyncQueryExecutor`
+
+`Klyroo.Query` · interface
+
+Provider-agnostic asynchronous executor for `IQueryable` queries built by `QueryableDataList`. Implemented by database integration packages such as `Klyroo.Query.EntityFrameworkCore`.
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `CountAsync<T>(IQueryable<T> query, CancellationToken cancellationToken = default)` | `ValueTask<int>` | Asynchronously counts the rows of `query`. |
+| `ToListAsync<T>(IQueryable<T> query, CancellationToken cancellationToken = default)` | `ValueTask<List<T>>` | Asynchronously materializes the rows of `query` into a list. |
+
+#### `IDataListCursorCodec`
+
+`Klyroo.Query` · interface
+
+Encodes and decodes opaque keyset cursor payloads for a `DataListSchema`. Implement this interface to sign (e.g. HMAC) or encrypt cursors, or to customize cursor wire framing.
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `Encode(ReadOnlySpan<byte> payload)` | `string` | Encodes the raw UTF-8 cursor payload bytes into an opaque cursor string. |
+| `TryDecode(string cursor, out byte[] payload)` | `bool` | Attempts to decode an opaque cursor string back into the raw UTF-8 payload bytes. Return `false` if the cursor is malformed, tampered, or fails authentication. |
+
+#### `IDataListUrlCodec`
+
+`Klyroo.Query` · interface
+
+Encodes and decodes a `DataListState` to and from URL query key-value pairs. Supply a custom implementation via `DataListQueryOptions.Codec` to customize URL representation.
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix = null, string? timeZone = null)` | `DataListState` | Reads a `DataListState` from query pairs, falling back to `schema` defaults for invalid or absent keys. |
+| `ToQuery(DataListState state, DataListSchema schema, string? prefix = null)` | `IReadOnlyDictionary<string, string>` | Writes the query keys of `state` that differ from `schema` defaults. |
 
 #### `IQueryCodec<T>`
 
@@ -835,6 +990,17 @@ How a data list shows its rows.
 | :--- | :--- |
 | `Table` | One row per record (URL value `table`). |
 | `Grid` | A grid of cards (URL value `grid`). |
+
+#### `DataListNullOrder`
+
+`Klyroo.Query` · enum
+
+How SQL queries built by `QueryableDataList` order null values when sorting.
+
+| Value | Description |
+| :--- | :--- |
+| `NullsLast` | Nulls sort last in both ascending and descending directions (the default, matching in-memory execution). For nullable columns this emits a `CASE WHEN col IS NULL THEN 1 ELSE 0 END` ordering prefix. |
+| `DatabaseDefault` | Uses the database's native null ordering without a `CASE WHEN ... IS NULL` prefix, allowing SQL indexes on nullable columns to be used directly. |
 
 #### `DataListNumberDisplay`
 
@@ -977,15 +1143,32 @@ delegate ValueTask<DataListResult<T>> DataListProvider<T>(DataListRequest reques
 
 ## Klyroo.Query.EntityFrameworkCore
 
-Static classes and extensions (1)
+Static classes and extensions (1) · Classes (1)
 
 ### Static classes and extensions
 
-#### `EfAsyncQueryExecutor`
+#### `EfDataListExtensions`
 
 `Klyroo.Query.EntityFrameworkCore` · service
 
-Runs the queries that `Klyroo.Query.Core` builds (`DataListQuery`, `DataListFacetQuery`) with the asynchronous operators of Entity Framework Core. They are plain static methods, so they work on any `IQueryable` an EF Core provider can run.
+Convenience extensions for executing `DataListSchema` requests directly against Entity Framework Core queries (such as a `DbSet` or `AsNoTracking()` query) in a single call.
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `static ExecuteAsync<T>(DataListSchema<T> schema, IQueryable<T> source, DataListRequest request, CancellationToken cancellationToken = default)` | `ValueTask<DataListResult<T>>` | Executes `request` asynchronously against an Entity Framework Core `IQueryable`: applies search, filters, sorting, paging (offset or cursor), optional total count, and facets, returning the complete `DataListResult`. |
+| `static ToEfProvider<T>(DataListSchema<T> schema, IQueryable<T> source)` | `DataListProvider<T>` | Creates a `DataListProvider` that executes requests asynchronously against an Entity Framework Core `IQueryable`. |
+
+### Classes
+
+#### `EfAsyncQueryExecutor`
+
+`Klyroo.Query.EntityFrameworkCore` · class
+
+Runs the queries that `Klyroo.Query.Core` builds (`DataListQuery`, `DataListFacetQuery`) with the asynchronous operators of Entity Framework Core. Implements `IAsyncQueryExecutor` via `EfAsyncQueryExecutor.Instance` and also exposes static `EfAsyncQueryExecutor.CountAsync` and `EfAsyncQueryExecutor.ToListAsync` methods.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `static Instance` | `EfAsyncQueryExecutor` | The shared `IAsyncQueryExecutor` instance for Entity Framework Core queries. |
 
 | Method | Returns | Description |
 | :--- | :--- | :--- |
@@ -994,7 +1177,7 @@ Runs the queries that `Klyroo.Query.Core` builds (`DataListQuery`, `DataListFace
 
 ## Klyroo.Query
 
-Static classes and extensions (1) · Classes (4) · Enums (1)
+Static classes and extensions (1) · Classes (6) · Enums (1)
 
 ### Static classes and extensions
 
@@ -1007,8 +1190,19 @@ Registers the services of `Klyroo.Query` in the dependency injection container.
 | Method | Returns | Description |
 | :--- | :--- | :--- |
 | `static AddKlyrooQuery(IServiceCollection services)` | `IServiceCollection` | Registers `QueryState` as a scoped service (one per Blazor Server circuit, one per WebAssembly app) unless one is already registered. Call it once at startup. |
+| `static AddKlyrooQuery(IServiceCollection services, Action<KlyrooQueryOptions> configure)` | `IServiceCollection` | Registers `QueryState` and configures `KlyrooQueryOptions` (for example setting `KlyrooQueryOptions.AlwaysInteractive` on Windows .NET MAUI Blazor Hybrid). |
 
 ### Classes
+
+#### `KlyrooQueryOptions`
+
+`Klyroo.Query` · class
+
+Configuration options for `QueryState`, configured with `KlyrooQueryServiceCollectionExtensions.AddKlyrooQuery`.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `AlwaysInteractive` (get, set) | `bool` | When `true`, `QueryState` assumes the host renderer is always interactive (never prerendering or static SSR), allowing `QueryState.Set` and `QueryState.SetMany` without calling `QueryState.UseRenderer` first. Enable this for hosts such as Windows .NET MAUI Blazor Hybrid where `OperatingSystem.IsBrowser` and mobile platform checks return `false`. |
 
 #### `QueryClaim`
 
@@ -1026,6 +1220,31 @@ A claim on a prefix of the query keys, or on the keys of a group. Dispose it to 
 | `CheckAfterRender()` | `void` | Throws when another component of the page still holds the prefix. Call it from `OnAfterRender`: the render that created the component is over and the component it replaces, if any, is disposed. In `OnInitialized` it is too early to tell. |
 | `Dispose()` | `void` | Releases the claim. |
 | `ThrowIfConflicted()` | `void` | Throws when this claim turned out to overlap one that is still alive once the render that created it was over. |
+
+#### `QueryDataListState`
+
+`Klyroo.Query` · class
+
+Binds a `DataListState` to the URL query string through `QueryState` and `DataListStateQuery`. Claims the prefix, reads the current state from the URL, writes diffs in a single batched navigation (removing cleared or defaulted keys while leaving unrelated query parameters untouched), raises `Changed` when the state changes, and builds static-SSR links via `QueryDataListState.HrefWith`. Create one with `QueryState.BindDataList` and dispose it with the component that owns it.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `History` | `QueryHistory` | The default history mode used by `QueryDataListState.Set` and `QueryDataListState.Update`. |
+| `Prefix` | `string` | The prefix of the bound keys, or empty for unprefixed keys. |
+| `Value` | `DataListState` | The current `DataListState` read from the URL (including pending writes of the current handler). |
+
+| Event | Type | Description |
+| :--- | :--- | :--- |
+| `Changed` | `Action?` | Raised when the bound `DataListState` changes, through a write or through the URL. |
+
+| Method | Returns | Description |
+| :--- | :--- | :--- |
+| `CheckAfterRender()` | `void` | Judges deferred prefix conflicts once the render that created this binding has completed. Call from `OnAfterRender`. |
+| `Dispose()` | `void` | Stops following the URL and releases the prefix claim. |
+| `HrefWith(DataListState state)` | `string` | Builds the relative URL (path and query) representing `state`, for static SSR links. |
+| `Set(DataListState state, QueryHistory? history = null)` | `bool` | Writes `state` to the URL in a single batched navigation, removing keys that returned to schema defaults. |
+| `ThrowIfConflicted()` | `void` | Throws if the prefix claim conflicted with another live component after render. |
+| `Update(Func<DataListState, DataListState> change, QueryHistory? history = null)` | `bool` | Transforms the current `QueryDataListState.Value` with `change` and writes the resulting state to the URL. |
 
 #### `QueryGroup<TRecord>`
 
@@ -1061,6 +1280,7 @@ The query string of the current URL as state: read it, change it, follow it when
 | Constructor | Description |
 | :--- | :--- |
 | `QueryState(NavigationManager navigation)` | Creates the service. `AddKlyrooQuery` registers it scoped; create it yourself only in a test. |
+| `QueryState(NavigationManager navigation, KlyrooQueryOptions? options = null)` | Creates the service with optional `KlyrooQueryOptions` (for example `KlyrooQueryOptions.AlwaysInteractive`). |
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
@@ -1069,6 +1289,7 @@ The query string of the current URL as state: read it, change it, follow it when
 | Method | Returns | Description |
 | :--- | :--- | :--- |
 | `Bind<T>(string key, IQueryCodec<T> codec, T defaultValue, RendererInfo renderer, QueryHistory history = Replace)` | `QueryValue<T>` | Binds one query key to a typed value. See `QueryValue`. |
+| `BindDataList(DataListSchema schema, string owner, RendererInfo renderer, string? prefix = null, QueryHistory history = Replace, DataListQueryOptions? options = null, string? timeZone = null)` | `QueryDataListState` | Binds a `DataListState` to the URL query string using `schema` and `DataListStateQuery`. Claims `prefix`, tracks changes, writes batched diffs, and generates static-rendering links. See `QueryDataListState`. |
 | `Claim(string prefix, string owner)` | `QueryClaim` | Declares that a component owns a prefix of the query keys (`users` owns `users.q`, `users.p`), or all of them with the empty prefix. Two components that claim the same prefix are a mistake, reported with an error that names both owners. In a static render the second claim throws. An interactive renderer creates a component before it disposes the one it replaces (a new `@key`, another branch of an `@if`, a page reused for another route parameter), so there the second claim is judged once the render is over: call `QueryClaim.CheckAfterRender` from `OnAfterRender` (`QueryGroup` checks on every use). |
 | `Dispose()` | `void` | Stops following the URL. The scope does it at its end. |
 | `FlushAsync()` | `Task` | Sends the changes made so far to the URL now instead of after the current handler yields. Useful before leaving the page by another means; the changes of a handler normally need no call. |
