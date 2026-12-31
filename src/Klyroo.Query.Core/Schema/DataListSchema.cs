@@ -24,7 +24,10 @@ public abstract class DataListSchema
         IReadOnlyList<DataListSort> defaultSort,
         int defaultPageSize,
         int maxPageSize,
-        DataListLayout defaultLayout)
+        DataListLayout defaultLayout,
+        DataListNullOrder nullOrder,
+        IDataListCursorCodec? cursorCodec,
+        bool guidCursorAllowed)
     {
         _filters = filters;
         _queryOnly = [.. queryOnlyKeys];
@@ -35,6 +38,9 @@ public abstract class DataListSchema
         MaxPageSize = maxPageSize;
         DefaultPageSize = Math.Min(defaultPageSize, maxPageSize);
         DefaultLayout = defaultLayout;
+        NullOrder = nullOrder;
+        CursorCodec = cursorCodec;
+        GuidCursorAllowed = guidCursorAllowed;
         FilterKeys = [.. filters.Keys];
         SortKeys = [.. sortKeys];
         var rules = filters
@@ -85,6 +91,15 @@ public abstract class DataListSchema
 
     /// <summary>The layout when none is given.</summary>
     public DataListLayout DefaultLayout { get; }
+
+    /// <summary>How SQL queries order null values when sorting (<see cref="DataListNullOrder.NullsLast"/> by default).</summary>
+    public DataListNullOrder NullOrder { get; }
+
+    /// <summary>The optional cursor codec configured via <see cref="DataListSchemaBuilder{T}.CursorCodec"/>, or <see langword="null"/> for the default Base64Url JSON framing.</summary>
+    public IDataListCursorCodec? CursorCodec { get; }
+
+    /// <summary>Whether <see cref="Guid"/> fields and row keys are allowed in database keyset cursors (configured via <see cref="DataListSchemaBuilder{T}.AllowGuidCursor"/>).</summary>
+    public bool GuidCursorAllowed { get; }
 
     /// <summary>The state with every default applied: the default filter values, sort, page 1, <see cref="DefaultPageSize"/> and <see cref="DefaultLayout"/>. The URL representation omits whatever equals it.</summary>
     public DataListState DefaultState { get; }
@@ -141,19 +156,6 @@ public abstract class DataListSchema
     /// <summary>
     /// Returns a request a provider can trust: what the schema does not allow is dropped, and sizes and counts are bounded.
     /// </summary>
-    /// <remarks>
-    /// Filter rules with an unknown key, a disallowed operator or a value of the wrong shape are dropped (empty
-    /// nested groups with them), sort keys that are unknown, not sortable or repeated are dropped, facets that are not option or boolean field
-    /// filters are dropped, the search is dropped when the schema has no search field, a page size is clamped to 1..<see cref="MaxPageSize"/> (zero or
-    /// less means <see cref="DefaultPageSize"/>), a negative skip becomes 0 and a facet limit is clamped to 1..1000. Hostile input is bounded: rules without
-    /// a key and null nodes are dropped, a list keeps at most <see cref="MaxListValues"/> distinct non-null values, a request keeps at most
-    /// <see cref="MaxFilterRules"/> rules and groups nest at most <see cref="MaxFilterDepth"/> deep, and the search, the value of a <c>contains</c> rule and the
-    /// search of a facet are cut to <see cref="MaxSearchLength"/> characters, as are the values of <c>startsWith</c> rules (their start) and <c>endsWith</c> rules (their end). A time zone id the server does not know is cleared (UTC). A sort key that cursor
-    /// paging cannot carry is kept, because offset paging sorts by it: running the request with cursor paging throws an <see cref="InvalidOperationException"/>
-    /// that names the key.
-    /// <see cref="DataListPaging.None"/> is kept as it is: a request without paging returns every matching row, so an endpoint that takes requests from
-    /// clients calls <see cref="Sanitize(DataListRequest, DataListPagingPolicy)"/> with <see cref="DataListPagingPolicy.RequirePage"/> instead.
-    /// </remarks>
     public DataListRequest Sanitize(DataListRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -288,13 +290,17 @@ public abstract class DataListSchema
 /// <summary>A registered field as <see cref="DataListSchemaExport"/> describes it.</summary>
 internal sealed record ExportedField(string Key, bool Sortable, DataListFilter? Filter, Type ValueType, bool Nullable, bool IsCollection);
 
-/// <summary>The schema of a row type <typeparamref name="T"/>: a <see cref="DataListSchema"/> that can also read a row's key and label and run requests in memory.</summary>
+/// <summary>The schema of a row type <typeparamref name="T"/>: a <see cref="DataListSchema"/> that can also read a row's key, label and fields and run requests in memory.</summary>
 /// <typeparam name="T">The row type.</typeparam>
 public sealed class DataListSchema<T> : DataListSchema
 {
+    internal const int PredicateCacheCapacity = 256;
+
     private readonly IReadOnlyDictionary<string, DataListField<T>> _fields;
     private readonly Func<T, string>? _rowKey;
     private readonly Func<T, string?>? _rowLabel;
+    private readonly BoundedLruCache<(DataListFilterGroup Filter, string? Term, string? Exclude, string Zone), Func<T, bool>?> _predicates = new(PredicateCacheCapacity);
+    private DataListRowAccessor<T>? _rows;
 
     internal DataListSchema(
         IReadOnlyList<DataListField<T>> fields,
@@ -304,11 +310,15 @@ public sealed class DataListSchema<T> : DataListSchema
         Func<T, string>? rowKey,
         FieldAccessor? rowKeyAccessor,
         RowReader<T>? rowKeyReader,
+        IRowKeyAdapter<T>? rowKeyAdapter,
         Func<T, string?>? rowLabel,
         IReadOnlyList<DataListSort> defaultSort,
         int defaultPageSize,
         int maxPageSize,
-        DataListLayout defaultLayout)
+        DataListLayout defaultLayout,
+        DataListNullOrder nullOrder,
+        IDataListCursorCodec? cursorCodec,
+        bool guidCursorAllowed)
         : base(
             filters,
             queryOnlyKeys,
@@ -318,7 +328,10 @@ public sealed class DataListSchema<T> : DataListSchema
             defaultSort,
             defaultPageSize,
             maxPageSize,
-            defaultLayout)
+            defaultLayout,
+            nullOrder,
+            cursorCodec,
+            guidCursorAllowed)
     {
         Fields = fields;
         _fields = fields.ToDictionary(f => f.Key, StringComparer.Ordinal);
@@ -326,11 +339,15 @@ public sealed class DataListSchema<T> : DataListSchema
         _rowKey = rowKey;
         RowKeyAccessor = rowKeyAccessor;
         _rowKeyReader = rowKeyReader;
+        RowKeyAdapter = rowKeyAdapter;
         _rowLabel = rowLabel;
     }
 
     /// <summary>The row key as an expression (for the IQueryable applier and the typed tie-break), or <see langword="null"/> without a row key.</summary>
     internal FieldAccessor? RowKeyAccessor { get; }
+
+    /// <summary>Compile-time generic adapter for reflection-free row-key ordering and collection facet queries.</summary>
+    internal IRowKeyAdapter<T>? RowKeyAdapter { get; }
 
     private RowReader<T>? _rowKeyReader;
 
@@ -346,7 +363,7 @@ public sealed class DataListSchema<T> : DataListSchema
     {
         var accessor = RowKeyAccessor ?? throw new InvalidOperationException("The schema has no RowKey; declare one with RowKey(e => e.Id).");
         var p = System.Linq.Expressions.Expression.Parameter(typeof(T), "e");
-        var body = System.Linq.Expressions.Expression.Convert(accessor.Bind(p, nullSafe: true), typeof(object));
+        var body = accessor.BindBoxed(p, nullSafe: true);
         return System.Linq.Expressions.Expression.Lambda<Func<T, object?>>(body, p).Compile();
     }
 
@@ -367,115 +384,30 @@ public sealed class DataListSchema<T> : DataListSchema
 
     private IReadOnlyList<DataListFieldInfo>? _fieldInfos;
 
-    /// <summary>The registered fields in declaration order, described for a UI (key, sortable, collection, filter). Use <see cref="FormatField"/> to read one for a row.</summary>
+    /// <summary>The registered fields in declaration order, described for a UI (key, sortable, collection, filter, non-null). Use <see cref="Rows"/> to read or format field values.</summary>
     public IReadOnlyList<DataListFieldInfo> FieldInfos =>
-        _fieldInfos ??= [.. Fields.Select(f => new DataListFieldInfo(f.Key, f.Sortable, f.IsCollection, f.Filter, f.HasStructuredValue))];
+        _fieldInfos ??= [.. Fields.Select(f => new DataListFieldInfo(f.Key, f.Sortable, f.IsCollection, f.Filter, f.HasStructuredValue, f.IsNotNull))];
 
-    /// <summary>
-    /// The text of a field for a row, null-safe along its path (a null <c>Department</c> gives <see langword="null"/>, not an exception): a number, date or other
-    /// <see cref="IFormattable"/> value is formatted with <paramref name="format"/> and <paramref name="provider"/>, anything else with <c>ToString()</c>. The elements of
-    /// a collection field are formatted one by one and joined by commas. Returns <see langword="null"/> for a null value and for a key that is not a field of the schema.
-    /// This member exists for the Klyroo packages (the data list reads its cells with it) and is not meant for application code; it may change without notice.
-    /// </summary>
-    /// <param name="item">The row.</param>
-    /// <param name="key">The key of the field.</param>
-    /// <param name="format">A format string for the value (<c>"C2"</c>, <c>"d"</c>), or <see langword="null"/> for the default format of its type.</param>
-    /// <param name="provider">The culture to format with, or <see langword="null"/> for the current culture.</param>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-    public string? FormatField(T item, string key, string? format, IFormatProvider? provider)
-    {
-        if (!_fields.TryGetValue(key, out var field)) return null;
-        if (!field.IsCollection) return FormatValue(field.Getter(item), format, provider);
-        return string.Join(", ", field.Values(item).Select(v => FormatValue(v, format, provider)).Where(t => t is not null));
-    }
-
-    private static string? FormatValue(object? value, string? format, IFormatProvider? provider) => value switch
-    {
-        null => null,
-        IFormattable formattable => formattable.ToString(string.IsNullOrEmpty(format) ? null : format, provider),
-        _ => value.ToString(),
-    };
-
-    /// <summary>
-    /// Reads a numeric field for a row as a <see cref="decimal"/>, for a total or an average. Returns <see langword="false"/> for a key that is not a field of the schema,
-    /// a field that is not a number (text, date, boolean, enum), a collection field, a null value, and a <see cref="double"/> that is not finite or does not fit a decimal.
-    /// This member exists for the Klyroo packages and is not meant for application code; it may change without notice.
-    /// </summary>
-    /// <param name="item">The row.</param>
-    /// <param name="key">The key of the field.</param>
-    /// <param name="value">The number.</param>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-    public bool TryReadNumber(T item, string key, out decimal value)
-    {
-        value = 0m;
-        if (!_fields.TryGetValue(key, out var field) || field.IsCollection || !TextConvert.IsNumeric(field.Accessor.UnderlyingType)) return false;
-        try
-        {
-            switch (field.Getter(item))
-            {
-                case null: return false;
-                case decimal d: value = d; return true;
-                case double db when double.IsFinite(db): value = (decimal)db; return true;
-                case float fl when float.IsFinite(fl): value = (decimal)fl; return true;
-                case double or float: return false;
-                case var n: value = Convert.ToDecimal(n, System.Globalization.CultureInfo.InvariantCulture); return true;
-            }
-        }
-        catch (OverflowException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Whether the value of a field for a row is a number, date, time, GUID or boolean, the text of which the type writes and a person does not type. It follows
-    /// <see cref="DataListFieldInfo.HasStructuredValue"/>, except for a field declared <see cref="object"/>, where the runtime type of the value decides (a null is not structured).
-    /// Returns <see langword="false"/> for a key that is not a field of the schema.
-    /// This member exists for the Klyroo packages and is not meant for application code; it may change without notice.
-    /// </summary>
-    /// <param name="item">The row.</param>
-    /// <param name="key">The key of the field.</param>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-    public bool HasStructuredValueFor(T item, string key)
-    {
-        if (!_fields.TryGetValue(key, out var field)) return false;
-        if (!field.IsDeclaredObject) return field.HasStructuredValue;
-        return field.Getter(item) is { } value && DataListField<T>.IsStructuredType(value.GetType());
-    }
-
-    /// <summary>
-    /// Compares two rows by a field in the order a sort on that field gives: strings in natural order, numbers and dates by value, nulls last.
-    /// Returns 0 for a key that is not a field of the schema and for a collection field.
-    /// This member exists for the Klyroo packages and is not meant for application code; it may change without notice.
-    /// </summary>
-    /// <param name="first">The first row.</param>
-    /// <param name="second">The second row.</param>
-    /// <param name="key">The key of the field.</param>
-    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-    public int CompareField(T first, T second, string key)
-    {
-        if (!_fields.TryGetValue(key, out var field) || field.IsCollection) return 0;
-        return SortValueComparer.Ascending.Compare(field.Getter(first), field.Getter(second));
-    }
+    /// <summary>Reads, formats, inspects and compares registered fields of a row <typeparamref name="T"/> by key.</summary>
+    public DataListRowAccessor<T> Rows => _rows ??= new DataListRowAccessor<T>(this);
 
     internal IReadOnlyList<ValueSource> SearchSources { get; }
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<(DataListFilterGroup Filter, string? Term, string? Exclude, string Zone), Func<T, bool>?> _predicates = new();
+    /// <summary>Number of compiled predicates currently cached in the bounded LRU cache.</summary>
+    internal int PredicateCacheCount => _predicates.Count;
 
     /// <summary>
-    /// The compiled row predicate for a sanitized filter, search term and excluded key (<see langword="null"/> when nothing restricts the rows). Compiling an
-    /// expression costs about a millisecond, and a list asks for the same predicate again for every page and facet. At most 64 are kept: when the cache is full it is emptied (no LRU), which is enough because a list reuses its few current predicates. Filter values compare by value, so two requests share an entry only when they would build the same expression.
+    /// The compiled row predicate for a sanitized filter, search term and excluded key (<see langword="null"/> when nothing restricts the rows),
+    /// cached in a bounded 256-entry thread-safe LRU cache.
     /// </summary>
     internal Func<T, bool>? GetPredicate(DataListFilterGroup filter, DataListSearch? search, string? excludeKey, TimeZoneInfo? zone = null)
     {
         var term = string.IsNullOrWhiteSpace(search?.Term) ? null : search!.Term.Trim();
         zone ??= TimeZoneInfo.Utc;
         var key = (filter, term, excludeKey, zone.Id);
-        if (_predicates.TryGetValue(key, out var cached)) return cached;
+        if (_predicates.TryGet(key, out var cached)) return cached;
         var predicate = FilterExpressions.Rows(this, filter, term is null ? null : new DataListSearch(term), excludeKey, inMemory: true, zone)?.Compile();
-        if (_predicates.Count >= 64) _predicates.Clear();
-        _predicates[key] = predicate;
-        return predicate;
+        return _predicates.Set(key, predicate);
     }
 
     internal bool TryGetField(string key, [NotNullWhen(true)] out DataListField<T>? field) => _fields.TryGetValue(key, out field);
@@ -490,4 +422,58 @@ public sealed class DataListSchema<T> : DataListSchema
 
     /// <summary>The label that names a row for accessibility ("Select Alice"), or <see langword="null"/>.</summary>
     public string? GetRowLabel(T item) => _rowLabel?.Invoke(item);
+}
+
+/// <summary>Thread-safe O(1) bounded LRU cache for compiled row predicates.</summary>
+internal sealed class BoundedLruCache<TKey, TValue>(int capacity) where TKey : notnull
+{
+    private readonly Lock _gate = new();
+    private readonly Dictionary<TKey, LinkedListNode<Entry>> _map = new(capacity);
+    private readonly LinkedList<Entry> _order = new();
+
+    public int Count
+    {
+        get { lock (_gate) return _map.Count; }
+    }
+
+    public bool TryGet(TKey key, out TValue value)
+    {
+        lock (_gate)
+        {
+            if (_map.TryGetValue(key, out var node))
+            {
+                _order.Remove(node);
+                _order.AddFirst(node);
+                value = node.Value.Value;
+                return true;
+            }
+        }
+        value = default!;
+        return false;
+    }
+
+    public TValue Set(TKey key, TValue value)
+    {
+        lock (_gate)
+        {
+            if (_map.TryGetValue(key, out var existing))
+            {
+                _order.Remove(existing);
+                existing.Value = new Entry(key, value);
+                _order.AddFirst(existing);
+                return value;
+            }
+            if (_map.Count >= capacity && _order.Last is { } oldest)
+            {
+                _order.RemoveLast();
+                _map.Remove(oldest.Value.Key);
+            }
+            var node = new LinkedListNode<Entry>(new Entry(key, value));
+            _order.AddFirst(node);
+            _map[key] = node;
+            return value;
+        }
+    }
+
+    private readonly record struct Entry(TKey Key, TValue Value);
 }

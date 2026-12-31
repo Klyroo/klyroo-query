@@ -88,7 +88,7 @@ public closed record DataListPaging
 
 /// <summary>One sort rule.</summary>
 /// <param name="Key">The key of a sortable field.</param>
-/// <param name="Descending">Sort from the largest to the smallest. Nulls always sort last.</param>
+/// <param name="Descending">Sort from the largest to the smallest. Nulls sort last unless the schema uses <see cref="DataListNullOrder.DatabaseDefault"/>.</param>
 public sealed record DataListSort(string Key, bool Descending = false);
 
 /// <summary>The search box: a substring searched, ignoring case, in every search field of the schema.</summary>
@@ -124,9 +124,37 @@ public sealed record DataListFacetRequest(
     public override int GetHashCode() => HashCode.Combine(Key, Mode, Limit, Skip, Search, IncludeMissing, Values is null ? 0 : SequenceEquality.Hash(Values));
 }
 
+/// <summary>Options for building a <see cref="DataListRequest"/> from a <see cref="DataListState"/> via <see cref="DataListState.ToRequest(DataListRequestOptions)"/>.</summary>
+public sealed record DataListRequestOptions
+{
+    /// <summary>Uses keyset cursor paging (<see cref="DataListPaging.Cursor"/>) instead of offset paging (<see cref="DataListPaging.Offset"/>).</summary>
+    public bool CursorPaging { get; init; }
+
+    /// <summary>
+    /// Whether the request computes <see cref="DataListResult{T}.TotalCount"/>. When <see langword="null"/> (the default),
+    /// cursor paging defaults to <see langword="false"/> (matching <see cref="DataListPaging.Cursor"/>) and offset paging defaults to <see langword="true"/> (matching <see cref="DataListPaging.Offset"/>).
+    /// </summary>
+    public bool? IncludeCount { get; init; }
+
+    /// <summary>The facets to count, or <see langword="null"/> for none.</summary>
+    public IReadOnlyList<DataListFacetRequest>? Facets { get; init; }
+
+    /// <summary>The IANA id of the user's time zone (<see cref="DataListRequest.TimeZone"/>), or <see langword="null"/> for UTC.</summary>
+    public string? TimeZone { get; init; }
+}
+
 /// <summary>What a data list asks a provider for: a page of rows under a sort, a filter tree and a search, plus facet counts.</summary>
 public sealed record DataListRequest
 {
+    private readonly DataListPaging _paging = DataListPaging.None.Instance;
+    private readonly IReadOnlyList<DataListSort> _sort = [];
+    private readonly DataListFilterGroup _filter = DataListFilterGroup.Empty;
+    private readonly IReadOnlyList<DataListFacetRequest> _facets = [];
+
+    /// <summary>Creates an empty request with no paging, sort, filter, search, facets, or time zone. Supports object-initializer syntax.</summary>
+    [JsonConstructor]
+    public DataListRequest() { }
+
     /// <summary>Creates a request. Null lists are read as empty and a null <paramref name="paging"/> as <see cref="DataListPaging.None"/>. <paramref name="timeZone"/> is the IANA id of the user's time zone, see <see cref="TimeZone"/>.</summary>
     public DataListRequest(
         DataListPaging paging,
@@ -145,19 +173,35 @@ public sealed record DataListRequest
     }
 
     /// <summary>How to page.</summary>
-    public DataListPaging Paging { get; init; }
+    public DataListPaging Paging
+    {
+        get => _paging;
+        init => _paging = value ?? DataListPaging.None.Instance;
+    }
 
     /// <summary>The sort rules, most significant first; empty uses the schema default.</summary>
-    public IReadOnlyList<DataListSort> Sort { get; init; }
+    public IReadOnlyList<DataListSort> Sort
+    {
+        get => _sort;
+        init => _sort = value ?? [];
+    }
 
     /// <summary>The filter tree (rules and query-only rules).</summary>
-    public DataListFilterGroup Filter { get; init; }
+    public DataListFilterGroup Filter
+    {
+        get => _filter;
+        init => _filter = value ?? DataListFilterGroup.Empty;
+    }
 
     /// <summary>The search, if any.</summary>
     public DataListSearch? Search { get; init; }
 
     /// <summary>The facets to count.</summary>
-    public IReadOnlyList<DataListFacetRequest> Facets { get; init; }
+    public IReadOnlyList<DataListFacetRequest> Facets
+    {
+        get => _facets;
+        init => _facets = value ?? [];
+    }
 
     /// <summary>
     /// The IANA id of the user's time zone (<c>Europe/Paris</c>), sent by the client with each request; never part of the URL state. A <see cref="FilterValue.Date"/>
@@ -167,7 +211,7 @@ public sealed record DataListRequest
     public string? TimeZone { get; init; }
 
     /// <summary>A request for everything: no paging, sort, filter, search or facets.</summary>
-    public static DataListRequest Empty { get; } = new(DataListPaging.None.Instance, [], DataListFilterGroup.Empty);
+    public static DataListRequest Empty { get; } = new();
 
     /// <inheritdoc />
     public bool Equals(DataListRequest? other) =>

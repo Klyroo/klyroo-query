@@ -7,7 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Breaking
+
+- `FilterValue.Range` is replaced by `FilterValue.NumberRange`, `FilterValue.DateRange` and `FilterValue.MomentRange`, whose bounds are plain nullable values: a range of texts, or of a number and a date, no longer compiles.
+- `FormatField`, `TryReadNumber`, `CompareField` and `HasStructuredValueFor` move from the schema to `schema.Rows`, a `DataListRowAccessor<T>`, and are now supported API.
+- `DataListState.ToRequest` no longer asks for the total with cursor paging. Pass `includeCount: true` to get it.
+
 ### Added
+
+- One call for a request on EF Core: `schema.ExecuteAsync(query, request)` and `schema.ToEfProvider(query)`. `IAsyncQueryExecutor` does the same for another database library.
+- `NotNull()` on a field and `NullOrdering` on a schema: a sort without the `CASE WHEN x IS NULL` that kept a database from using an index.
+- `CursorCodec`, to sign or encrypt cursors, and `AllowGuidCursor()`.
+- `DataListState.FilterGroup` and `DataListQueryOptions.EncodeFilterGroups`: groups with OR in the URL.
+- `QueryState.BindDataList`, and `KlyrooQueryOptions.AlwaysInteractive` for a host that .NET does not recognize as interactive.
+- `DataListResult<T>.Summaries`: the totals of a footer in the same answer as the page.
 
 - A versioning policy, [Versioning and migration](https://github.com/Klyroo/klyroo-stack/blob/main/docs/versioning.md): what the version number promises from `1.0.0`, how an API is removed, and what to change when you upgrade.
 - Two guides, and a place in a guide for every public type.

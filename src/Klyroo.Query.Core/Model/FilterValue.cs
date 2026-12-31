@@ -5,7 +5,7 @@ namespace Klyroo.Query;
 /// <summary>
 /// The value of a <see cref="FilterRule"/>. A closed hierarchy: <see cref="Text"/>, <see cref="Number"/>, <see cref="Boolean"/>,
 /// <see cref="Date"/> (a calendar day), <see cref="Moment"/> (an instant, for hour, minute and second granularity),
-/// <see cref="List"/> and <see cref="Range"/>.
+/// <see cref="List"/>, <see cref="NumberRange"/>, <see cref="DateRange"/> and <see cref="MomentRange"/>.
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(Text), "text")]
@@ -14,7 +14,9 @@ namespace Klyroo.Query;
 [JsonDerivedType(typeof(Date), "date")]
 [JsonDerivedType(typeof(Moment), "moment")]
 [JsonDerivedType(typeof(List), "list")]
-[JsonDerivedType(typeof(Range), "range")]
+[JsonDerivedType(typeof(NumberRange), "numberRange")]
+[JsonDerivedType(typeof(DateRange), "dateRange")]
+[JsonDerivedType(typeof(MomentRange), "momentRange")]
 public closed record FilterValue
 {
     private protected FilterValue() { }
@@ -55,8 +57,18 @@ public closed record FilterValue
         public override int GetHashCode() => SequenceEquality.Hash(Values);
     }
 
-    /// <summary>A range with inclusive bounds, either of which may be missing. Bounds are <see cref="Number"/>, <see cref="Date"/> or <see cref="Moment"/>.</summary>
-    /// <param name="From">The lower bound, or <see langword="null"/> for none.</param>
-    /// <param name="To">The upper bound, or <see langword="null"/> for none.</param>
-    public sealed record Range(FilterValue? From, FilterValue? To) : FilterValue;
+    /// <summary>An inclusive numeric range, with either bound optional.</summary>
+    /// <param name="From">The inclusive lower bound, or <see langword="null"/> for none.</param>
+    /// <param name="To">The inclusive upper bound, or <see langword="null"/> for none.</param>
+    public sealed record NumberRange(decimal? From, decimal? To) : FilterValue;
+
+    /// <summary>An inclusive range of calendar days, with either bound optional.</summary>
+    /// <param name="From">The inclusive first day, or <see langword="null"/> for none.</param>
+    /// <param name="To">The inclusive last day, or <see langword="null"/> for none.</param>
+    public sealed record DateRange(DateOnly? From, DateOnly? To) : FilterValue;
+
+    /// <summary>An inclusive range of instants (for hour, minute or second granularity), with either bound optional.</summary>
+    /// <param name="From">The inclusive start instant, or <see langword="null"/> for none.</param>
+    /// <param name="To">The inclusive end instant, or <see langword="null"/> for none.</param>
+    public sealed record MomentRange(DateTimeOffset? From, DateTimeOffset? To) : FilterValue;
 }

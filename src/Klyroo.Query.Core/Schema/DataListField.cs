@@ -7,14 +7,24 @@ internal sealed class DataListField<T>
 {
     private Func<T, object?>? _getter;
 
-    public DataListField(string key, ValueSource source, bool sortable, DataListFilter? filter, bool storesLocalTime = false, RowReader<T>? reader = null)
+    public DataListField(
+        string key,
+        ValueSource source,
+        bool sortable,
+        DataListFilter? filter,
+        IQueryableFieldAdapter<T> queryAdapter,
+        bool storesLocalTime = false,
+        bool isNotNull = false,
+        RowReader<T>? reader = null)
     {
         _reader = reader;
         StoresLocalTime = storesLocalTime;
+        IsNotNull = isNotNull;
         Key = key;
         Source = source;
         Sortable = sortable;
         Filter = filter;
+        QueryAdapter = queryAdapter;
     }
 
     public string Key { get; }
@@ -45,7 +55,13 @@ internal sealed class DataListField<T>
     /// <summary>The <see cref="DateTime"/> values are wall-clock times in the request time zone, not UTC.</summary>
     public bool StoresLocalTime { get; }
 
+    /// <summary>Whether the field is declared non-null in the database, allowing index-friendly sorting without null-flag prefixes.</summary>
+    public bool IsNotNull { get; }
+
     public DataListFilter? Filter { get; }
+
+    /// <summary>Compile-time generic adapter for reflection-free <c>OrderBy</c>, <c>GroupBy</c>, and <c>Contains</c> query expressions.</summary>
+    public IQueryableFieldAdapter<T> QueryAdapter { get; }
 
     /// <summary>The value of the field for a row, boxed and null-safe along the chain. Compiled once.</summary>
     public Func<T, object?> Getter => IsCollection
@@ -65,7 +81,7 @@ internal sealed class DataListField<T>
     private Func<T, object?> Compile()
     {
         var p = Expression.Parameter(typeof(T), "e");
-        var body = Expression.Convert(Accessor.Bind(p, nullSafe: true), typeof(object));
+        var body = Accessor.BindBoxed(p, nullSafe: true);
         return Expression.Lambda<Func<T, object?>>(body, p).Compile();
     }
 }

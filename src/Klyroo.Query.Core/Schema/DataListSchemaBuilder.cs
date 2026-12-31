@@ -24,11 +24,13 @@ public sealed class DataListSchemaBuilder<T>
     private Func<T, string>? _rowKey;
     private FieldAccessor? _rowKeyAccessor;
     private RowReader<T>? _rowKeyReader;
+    private IRowKeyAdapter<T>? _rowKeyAdapter;
     private Func<T, string?>? _rowLabel;
     private string? _defaultSortKey;
     private bool _defaultSortDescending;
     private FieldAccessor? _defaultSortAccessor;
     private RowReader<T>? _defaultSortReader;
+    private IQueryableFieldAdapter<T>? _defaultSortAdapter;
     private int _maxPageSize = 500;
     private int _maxFilterRules = 100;
     private int _maxListValues = 500;
@@ -36,6 +38,9 @@ public sealed class DataListSchemaBuilder<T>
     private int _maxSearchLength = 512;
     private int _defaultPageSize = 50;
     private DataListLayout _layout = DataListLayout.Table;
+    private DataListNullOrder _nullOrder = DataListNullOrder.NullsLast;
+    private IDataListCursorCodec? _cursorCodec;
+    private bool _allowGuidCursor;
 
     internal DataListSchemaBuilder() { }
 
@@ -47,6 +52,7 @@ public sealed class DataListSchemaBuilder<T>
         _rowKey = item => TextConvert.Format(read(item)) ?? "";
         _rowKeyAccessor = FieldAccessor.Create(selector);
         _rowKeyReader = RowReader<T>.Create(selector, _rowKeyAccessor, ordinal: true);
+        _rowKeyAdapter = QueryableFieldAdapter.RowKey<T, TKey>(_rowKeyAccessor);
         return this;
     }
 
@@ -71,7 +77,8 @@ public sealed class DataListSchemaBuilder<T>
     {
         ArgumentNullException.ThrowIfNull(selector);
         var accessor = FieldAccessor.Create(selector);
-        var definition = new FieldDefinition(ValueSource.Scalar(accessor), RowReader<T>.Create(selector, accessor));
+        var adapter = QueryableFieldAdapter.Scalar<T, TProp>(accessor);
+        var definition = new FieldDefinition(ValueSource.Scalar(accessor), adapter, RowReader<T>.Create(selector, accessor));
         configure?.Invoke(new DataListFieldBuilder<T, TProp>(definition));
         _fields.Add(definition);
         return this;
@@ -81,11 +88,6 @@ public sealed class DataListSchemaBuilder<T>
     /// Registers a field that reads one value from each element of a collection of the row:
     /// <c>.Collection(e =&gt; e.Tags, t =&gt; t.Name, f =&gt; f.Filter(DataListFilter.Option()))</c>. The key joins both paths in camelCase (<c>tags.name</c>).
     /// </summary>
-    /// <remarks>
-    /// A row matches a rule when at least one element does; <c>isNot</c> is the negation of <c>is</c>/<c>isAnyOf</c> (no element is any
-    /// of the values, so a row without elements matches); <c>isEmpty</c> means no non-empty element (an empty or null collection included). The predicate
-    /// becomes <c>collection.Any(x =&gt; ...)</c>. Collection fields cannot be sorted.
-    /// </remarks>
     /// <typeparam name="TElem">The element type.</typeparam>
     /// <typeparam name="TProp">The type of the value read from an element.</typeparam>
     /// <param name="collection">The collection of the row (a property of a type that is an <see cref="IEnumerable{T}"/> of <typeparamref name="TElem"/>).</param>
@@ -98,8 +100,11 @@ public sealed class DataListSchemaBuilder<T>
     {
         ArgumentNullException.ThrowIfNull(collection);
         ArgumentNullException.ThrowIfNull(element);
-        var source = ValueSource.OfCollection<TElem>(FieldAccessor.Create(collection), FieldAccessor.Create(element, guardRoot: true));
-        var definition = new FieldDefinition(source);
+        var collectionAccessor = FieldAccessor.Create(collection);
+        var elementAccessor = FieldAccessor.Create(element, guardRoot: true);
+        var source = ValueSource.OfCollection<TElem>(collectionAccessor, elementAccessor);
+        var adapter = QueryableFieldAdapter.Collection<T, TElem, TProp>(collectionAccessor, elementAccessor);
+        var definition = new FieldDefinition(source, adapter);
         configure?.Invoke(new DataListCollectionFieldBuilder<T, TProp>(definition));
         _fields.Add(definition);
         return this;
@@ -129,6 +134,7 @@ public sealed class DataListSchemaBuilder<T>
         ArgumentNullException.ThrowIfNull(selector);
         _defaultSortAccessor = FieldAccessor.Create(selector);
         _defaultSortReader = RowReader<T>.Create(selector, _defaultSortAccessor);
+        _defaultSortAdapter = QueryableFieldAdapter.Scalar<T, TProp>(_defaultSortAccessor);
         _defaultSortDescending = descending;
         _defaultSortKey = null;
         return this;
@@ -141,6 +147,37 @@ public sealed class DataListSchemaBuilder<T>
         _defaultSortKey = key;
         _defaultSortDescending = descending;
         _defaultSortAccessor = null;
+        _defaultSortAdapter = null;
+        return this;
+    }
+
+    /// <summary>
+    /// Controls how SQL queries built by <see cref="QueryableDataList"/> order null values when sorting.
+    /// Defaults to <see cref="DataListNullOrder.NullsLast"/>; set <see cref="DataListNullOrder.DatabaseDefault"/> to omit
+    /// <c>CASE WHEN col IS NULL</c> ordering prefixes and allow direct SQL index scans on nullable columns.
+    /// </summary>
+    public DataListSchemaBuilder<T> NullOrdering(DataListNullOrder nullOrder)
+    {
+        if (!Enum.IsDefined(nullOrder)) throw new ArgumentOutOfRangeException(nameof(nullOrder));
+        _nullOrder = nullOrder;
+        return this;
+    }
+
+    /// <summary>Sets a custom cursor codec (for example HMAC signing or encryption) used by both in-memory and IQueryable cursor paging.</summary>
+    public DataListSchemaBuilder<T> CursorCodec(IDataListCursorCodec codec)
+    {
+        ArgumentNullException.ThrowIfNull(codec);
+        _cursorCodec = codec;
+        return this;
+    }
+
+    /// <summary>
+    /// Opts in to allowing <see cref="Guid"/> sort fields and row keys in database keyset cursor paging (for example when using UUIDv7
+    /// or a database provider with deterministic GUID ordering). Disabled by default.
+    /// </summary>
+    public DataListSchemaBuilder<T> AllowGuidCursor(bool allow = true)
+    {
+        _allowGuidCursor = allow;
         return this;
     }
 
@@ -207,7 +244,7 @@ public sealed class DataListSchemaBuilder<T>
             var existing = accessor.Path is null ? null : _fields.FirstOrDefault(f => !f.Source.IsCollection && f.Source.Path == accessor.Path);
             if (existing is null)
             {
-                existing = new FieldDefinition(ValueSource.Scalar(accessor), _defaultSortReader);
+                existing = new FieldDefinition(ValueSource.Scalar(accessor), _defaultSortAdapter!, _defaultSortReader);
                 _fields.Add(existing);
             }
             existing.IsSortable = true;
@@ -229,7 +266,7 @@ public sealed class DataListSchemaBuilder<T>
             }
             if (def.StoresLocalTime && def.Source.Value.UnderlyingType != typeof(DateTime))
                 throw new InvalidOperationException($"The field '{key}' is a {def.Source.Value.UnderlyingType.Name}: StoresLocalTime is for DateTime fields.");
-            fields.Add(new DataListField<T>(key, def.Source, def.IsSortable, def.Filter, def.StoresLocalTime, def.Reader));
+            fields.Add(new DataListField<T>(key, def.Source, def.IsSortable, def.Filter, def.QueryAdapter, def.StoresLocalTime, def.IsNotNull, def.Reader));
         }
 
         foreach (var (key, filter) in _queryFilters)
@@ -256,11 +293,15 @@ public sealed class DataListSchemaBuilder<T>
             _rowKey,
             _rowKeyAccessor,
             _rowKeyReader,
+            _rowKeyAdapter,
             _rowLabel,
             defaultSort,
             _defaultPageSize,
             _maxPageSize,
-            _layout);
+            _layout,
+            _nullOrder,
+            _cursorCodec,
+            _allowGuidCursor);
         schema.MaxFilterRules = _maxFilterRules;
         schema.MaxListValues = _maxListValues;
         schema.MaxFacetBuckets = _maxFacetBuckets;
@@ -288,13 +329,15 @@ public sealed class DataListSchemaBuilder<T>
     }
 
     /// <summary>A field being declared, shared between the builders.</summary>
-    internal sealed class FieldDefinition(ValueSource source, RowReader<T>? reader = null)
+    internal sealed class FieldDefinition(ValueSource source, IQueryableFieldAdapter<T> queryAdapter, RowReader<T>? reader = null)
     {
         public ValueSource Source { get; } = source;
+        public IQueryableFieldAdapter<T> QueryAdapter { get; } = queryAdapter;
         public RowReader<T>? Reader { get; } = reader;
         public string? ExplicitKey { get; set; }
         public bool IsSortable { get; set; }
         public bool StoresLocalTime { get; set; }
+        public bool IsNotNull { get; set; }
         public DataListFilter? Filter { get; set; }
 
         public string ResolveKey() =>
@@ -328,13 +371,19 @@ public sealed class DataListFieldBuilder<T, TProp>
     }
 
     /// <summary>
+    /// Declares that this field is never null in the database (for example a <c>NOT NULL</c> <see cref="string"/> column).
+    /// When set, <see cref="QueryableDataList"/> omits <c>CASE WHEN col IS NULL THEN 1 ELSE 0 END</c> ordering prefixes and null-flag branches
+    /// in keyset cursor predicates so SQL indexes on the column can be used directly.
+    /// </summary>
+    public DataListFieldBuilder<T, TProp> NotNull(bool notNull = true)
+    {
+        _definition.IsNotNull = notNull;
+        return this;
+    }
+
+    /// <summary>
     /// Declares that the <see cref="DateTime"/> values of this field are wall-clock times in the time zone of the request, not UTC. Only for <see cref="DateTime"/> fields.
     /// </summary>
-    /// <remarks>
-    /// This suits a column such as PostgreSQL <c>timestamp without time zone</c>, or a SQL Server <c>datetime2</c> that holds local times. The bounds of a date filter are then local wall-clock times with kind <see cref="DateTimeKind.Unspecified"/>
-    /// (a day is the local midnight to the next local midnight, an hour is the local hour) instead of UTC instants, so a provider that refuses a UTC <see cref="DateTime"/> for such a
-    /// column accepts them. Without this option a <see cref="DateTime"/> field is read as UTC.
-    /// </remarks>
     public DataListFieldBuilder<T, TProp> StoresLocalTime(bool localTime = true)
     {
         _definition.StoresLocalTime = localTime;

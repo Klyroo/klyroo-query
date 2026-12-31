@@ -23,6 +23,12 @@ public sealed record FilterRule(string Key, FilterOperator Operator, FilterValue
 /// <summary>A group of filter nodes combined with AND or OR. An empty group matches every row.</summary>
 public sealed record DataListFilterGroup : DataListFilterNode
 {
+    private readonly IReadOnlyList<DataListFilterNode> _children = [];
+
+    /// <summary>Creates an empty AND group.</summary>
+    [JsonConstructor]
+    public DataListFilterGroup() { }
+
     /// <summary>Creates a group.</summary>
     public DataListFilterGroup(FilterCombinator combinator, IReadOnlyList<DataListFilterNode> children)
     {
@@ -31,10 +37,14 @@ public sealed record DataListFilterGroup : DataListFilterNode
     }
 
     /// <summary>How the children combine.</summary>
-    public FilterCombinator Combinator { get; init; }
+    public FilterCombinator Combinator { get; init; } = FilterCombinator.And;
 
     /// <summary>The children.</summary>
-    public IReadOnlyList<DataListFilterNode> Children { get; init; }
+    public IReadOnlyList<DataListFilterNode> Children
+    {
+        get => _children;
+        init => _children = value ?? [];
+    }
 
     /// <summary>The group that matches everything.</summary>
     public static DataListFilterGroup Empty { get; } = new(FilterCombinator.And, []);

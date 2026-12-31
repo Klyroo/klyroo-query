@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 
@@ -23,8 +24,8 @@ public sealed class DataListQuery<T>
     public IQueryable<T> Matching { get; }
 
     /// <summary>
-    /// The page: <see cref="Matching"/> sorted (nulls last in both directions, then by row key) and cut by the paging. With cursor paging, and with offset paging
-    /// without a count (<see cref="DataListPaging.Offset.Count"/> <see langword="false"/>), it holds one row more than the page size, which
+    /// The page: <see cref="Matching"/> sorted (nulls last in both directions unless <see cref="DataListNullOrder.DatabaseDefault"/> or <c>NotNull()</c> applies, then by row key) and cut by the paging.
+    /// With cursor paging, and with offset paging without a count (<see cref="DataListPaging.Offset.Count"/> <see langword="false"/>), it holds one row more than the page size, which
     /// <see cref="QueryableDataList"/>.ToResult uses to know that a next page exists and removes.
     /// </summary>
     public IQueryable<T> Page { get; }
@@ -119,7 +120,7 @@ public sealed class DataListFacetQuery<T>
 /// <summary>
 /// Applies a <see cref="DataListRequest"/> to an <see cref="IQueryable{T}"/> of any provider (EF Core, for one) without referencing it: the filter tree, the
 /// search, the sort and the paging become <c>Queryable</c> operators the provider translates to SQL. The caller runs the queries (<c>CountAsync</c>,
-/// <c>ToListAsync</c>), so the package needs no EF reference.
+/// <c>ToListAsync</c>, or via <see cref="IAsyncQueryExecutor"/>), so the package needs no EF reference.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -136,16 +137,15 @@ public static class QueryableDataList
     /// <summary>
     /// Builds the queries of a request. The request is first passed through <see cref="DataListSchema.Sanitize(DataListRequest)"/>, and query-only filters
     /// are skipped (read them with <see cref="DataListSchema.QueryFilterRules"/> and apply them to <paramref name="source"/> before this call).
-    /// Rows are ordered by the sort (the schema default when the request has none), nulls last in both directions, then by the row key when the schema has
-    /// one, so that pages never repeat or skip a row. Cursor paging is a keyset <c>WHERE</c> over the sort values and the row key. Without a row key, rows that
-    /// tie on the sort (or every row, when there is no sort) come in an order the database chooses, which can change between two queries, so offset pages can
-    /// repeat or skip them: declare <c>RowKey</c> for a list read from a database.
+    /// Rows are ordered by the sort (the schema default when the request has none), nulls last unless <see cref="DataListNullOrder.DatabaseDefault"/> or
+    /// <see cref="DataListFieldBuilder{T, TProp}.NotNull"/> applies, then by the row key when the schema has one, so that pages never repeat or skip a row.
+    /// Cursor paging is a keyset <c>WHERE</c> over the sort values and the row key.
     /// </summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="schema">The schema of the rows.</param>
     /// <param name="source">The rows: a provider query, not an in-memory sequence.</param>
     /// <param name="request">What to compute.</param>
-    /// <exception cref="InvalidOperationException"><paramref name="source"/> is an in-memory <c>AsQueryable()</c> (the check recognizes the LINQ to Objects provider only: a test double that wraps one, or any other provider that evaluates in memory, is not caught and must use <c>ExecuteInMemory</c> too; use <c>ExecuteInMemory</c>: it compares text ignoring case and guards nulls, which a provider expression does not); cursor paging on a schema without a row key, on a key or sort field a cursor cannot carry, or on a <see cref="Guid"/> (databases order them in their own way).</exception>
+    /// <exception cref="InvalidOperationException"><paramref name="source"/> is an in-memory <c>AsQueryable()</c>; cursor paging on a schema without a row key, on a key or sort field a cursor cannot carry, or on a <see cref="Guid"/> unless <see cref="DataListSchemaBuilder{T}.AllowGuidCursor"/> was enabled.</exception>
     public static DataListQuery<T> Apply<T>(this DataListSchema<T> schema, IQueryable<T> source, DataListRequest request)
     {
         ArgumentNullException.ThrowIfNull(schema);
@@ -165,9 +165,9 @@ public static class QueryableDataList
             case DataListPaging.Offset offset:
                 {
                     var page = Order(schema, matching, sortFields);
-                    page = Skip(page, offset.Skip);
+                    page = QueryableBuilder.Skip(page, offset.Skip);
                     // without a count, one row more tells whether a next page exists
-                    page = Take(page, offset.Count ? offset.Take : offset.Take + 1);
+                    page = QueryableBuilder.Take(page, offset.Count ? offset.Take : offset.Take + 1);
                     return new DataListQuery<T>(matching, page, ToRows(schema, page, sortFields), wantsTotal: offset.Count);
                 }
             case DataListPaging.Cursor cursor:
@@ -208,6 +208,69 @@ public static class QueryableDataList
             queries.Add(new DataListFacetQuery<T>(facet, QueryableBuilder.Buckets(schema, field!, rows, facet.Values), missing, schema.MaxFacetBuckets));
         }
         return queries;
+    }
+
+    /// <summary>
+    /// Executes <paramref name="request"/> asynchronously against <paramref name="source"/> using <paramref name="executor"/>:
+    /// runs the page query, runs the count query only when <see cref="DataListQuery{T}.WantsTotal"/> is <see langword="true"/>,
+    /// runs any requested facet queries, and returns the assembled <see cref="DataListResult{T}"/>.
+    /// </summary>
+    /// <typeparam name="T">The row type.</typeparam>
+    /// <param name="schema">The schema of the rows.</param>
+    /// <param name="source">The provider-backed query.</param>
+    /// <param name="request">What to compute.</param>
+    /// <param name="executor">The provider's async query executor.</param>
+    /// <param name="cancellationToken">Cancels the asynchronous operations.</param>
+    public static async ValueTask<DataListResult<T>> ExecuteAsync<T>(
+        this DataListSchema<T> schema,
+        IQueryable<T> source,
+        DataListRequest request,
+        IAsyncQueryExecutor executor,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(executor);
+
+        var clean = schema.Sanitize(request);
+        var query = schema.Apply(source, clean);
+        int? total = query.WantsTotal ? await executor.CountAsync(query.Matching, cancellationToken).ConfigureAwait(false) : null;
+
+        IReadOnlyList<DataListFacetResult>? facets = null;
+        if (clean.Facets.Count > 0)
+        {
+            var facetQueries = schema.FacetQueries(source, clean);
+            var results = new List<DataListFacetResult>(facetQueries.Count);
+            foreach (var fq in facetQueries)
+            {
+                var buckets = await executor.ToListAsync(fq.Buckets, cancellationToken).ConfigureAwait(false);
+                int? missing = fq.Missing is not null ? await executor.CountAsync(fq.Missing, cancellationToken).ConfigureAwait(false) : null;
+                results.Add(fq.ToResult(buckets, missing));
+            }
+            facets = results;
+        }
+
+        if (clean.Paging is DataListPaging.Cursor)
+        {
+            var rows = await executor.ToListAsync(query.Rows, cancellationToken).ConfigureAwait(false);
+            return schema.ToResult(clean, rows, total, facets);
+        }
+
+        var page = await executor.ToListAsync(query.Page, cancellationToken).ConfigureAwait(false);
+        return schema.ToResult(clean, page, total, facets);
+    }
+
+    /// <summary>Creates a <see cref="DataListProvider{T}"/> backed by <paramref name="source"/> and <paramref name="executor"/>.</summary>
+    public static DataListProvider<T> ToProvider<T>(
+        this DataListSchema<T> schema,
+        IQueryable<T> source,
+        IAsyncQueryExecutor executor)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(executor);
+        return (request, cancellationToken) => schema.ExecuteAsync(source, request, executor, cancellationToken);
     }
 
     /// <summary>
@@ -280,7 +343,8 @@ public static class QueryableDataList
         string? next = null, previous = null;
         if (page.Count > 0)
         {
-            string Encode(DataListRow<T> row) => DataListCursor.Encode(signature, TextConvert.Format(row.Key) ?? "", [.. row.SortValues.Select(CursorValue.Format)]);
+            string Encode(DataListRow<T> row) =>
+                DataListCursor.Encode(signature, TextConvert.Format(row.Key) ?? "", [.. row.SortValues.Select(CursorValue.Format)], schema.CursorCodec);
             // a cursor towards the side the walk goes to when rows remain there, and towards the side it came from when it started at a cursor (an
             // undecodable one gave an empty page)
             if (backward ? more : !string.IsNullOrEmpty(cursor.After)) previous = Encode(page[0]);
@@ -322,7 +386,7 @@ public static class QueryableDataList
     private static DataListField<T> ResolveSort<T>(DataListSchema<T> schema, string key) =>
         schema.TryGetField(key, out var field) ? field : throw new InvalidOperationException($"The sort key '{key}' is not a field of the schema.");
 
-    /// <summary>The order of the sort, nulls last, then the row key; <paramref name="reverse"/> turns all of it around (a backward cursor page is read from its end).</summary>
+    /// <summary>The order of the sort (nulls last when applicable), then the row key; <paramref name="reverse"/> turns all of it around (a backward cursor page is read from its end).</summary>
     private static IQueryable<T> Order<T>(DataListSchema<T> schema, IQueryable<T> rows, List<(DataListField<T> Field, DataListSort Rule)> sort, bool reverse = false)
     {
         var ordered = rows;
@@ -330,49 +394,57 @@ public static class QueryableDataList
         foreach (var (field, rule) in sort)
         {
             var p = Expression.Parameter(typeof(T), "e");
-            var value = field.Accessor.Bind(p, nullSafe: false);
-            // nulls last whatever the direction: a leading 0 or 1 sorts them after every value, then the direction applies to the values only
-            if (NeedsNullFlag(field.Accessor))
+            // nulls last whatever the direction when NullsLast applies and the column can be null
+            if (NeedsNullFlag(schema, field) && field.Accessor.IsNullExpression(p, nullSafe: false) is { } isNull)
             {
-                var flag = Expression.Condition(
-                    Expression.Equal(value, Expression.Constant(null, value.Type)), Expression.Constant(1), Expression.Constant(0));
-                ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(flag, p), descending: reverse, first);
+                var flag = Expression.Condition(isNull, Expression.Constant(1), Expression.Constant(0));
+                var flagSelector = Expression.Lambda<Func<T, int>>(flag, p);
+                ordered = first
+                    ? (reverse ? ordered.OrderByDescending(flagSelector) : ordered.OrderBy(flagSelector))
+                    : (reverse ? ((IOrderedQueryable<T>)ordered).ThenByDescending(flagSelector) : ((IOrderedQueryable<T>)ordered).ThenBy(flagSelector));
                 first = false;
             }
-            ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(value, p), rule.Descending != reverse, first);
+            var value = field.Accessor.BindRaw(p);
+            ordered = field.QueryAdapter.AddOrder(ordered, p, value, rule.Descending != reverse, first);
             first = false;
         }
-        if (schema.RowKeyAccessor is { } key)
+        if (schema.RowKeyAdapter is { } keyAdapter)
         {
-            var p = Expression.Parameter(typeof(T), "e");
-            ordered = QueryableBuilder.AddOrder(ordered, QueryableBuilder.Lambda(key.Bind(p, nullSafe: false), p), descending: reverse, first);
+            ordered = keyAdapter.AddOrder(ordered, descending: reverse, first);
         }
         return ordered;
     }
 
-    private static bool NeedsNullFlag(FieldAccessor accessor) =>
-        !accessor.Type.IsValueType || Nullable.GetUnderlyingType(accessor.Type) is not null || accessor.Chain is not { Length: 1 };
+    internal static bool NeedsNullFlag<T>(DataListSchema<T> schema, DataListField<T> field) =>
+        schema.NullOrder == DataListNullOrder.NullsLast
+        && !field.IsNotNull
+        && (field.Accessor.IsLeafNullable || field.Accessor.Chain is not { Length: 1 });
 
     /// <summary>The page with the sort values and the key computed by the database: <c>Select(e =&gt; new DataListRow { Item = e, SortValues = new object[] { (object)e.Sort1, ... }, Key = (object)e.Key })</c>.</summary>
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "An array of object, a type every runtime has.")]
     private static IQueryable<DataListRow<T>> ToRows<T>(DataListSchema<T> schema, IQueryable<T> page, List<(DataListField<T> Field, DataListSort Rule)> sort)
     {
         var p = Expression.Parameter(typeof(T), "e");
-        var values = sort.Select(s => (Expression)Expression.Convert(s.Field.Accessor.Bind(p, nullSafe: false), typeof(object)));
+        var values = sort.Select(s => s.Field.Accessor.BindBoxed(p, nullSafe: false));
         var init = Expression.MemberInit(
             Expression.New(typeof(DataListRow<T>)),
-            Expression.Bind(typeof(DataListRow<T>).GetProperty(nameof(DataListRow<T>.Item))!, p),
-            Expression.Bind(typeof(DataListRow<T>).GetProperty(nameof(DataListRow<T>.SortValues), QueryableBuilder.Internal)!, Expression.NewArrayInit(typeof(object), values)),
+            Expression.Bind(DataListRowMembers<T>.Item, p),
+            Expression.Bind(DataListRowMembers<T>.SortValues, Expression.NewArrayInit(typeof(object), values)),
             Expression.Bind(
-                typeof(DataListRow<T>).GetProperty(nameof(DataListRow<T>.Key), QueryableBuilder.Internal)!,
-                schema.RowKeyAccessor is { } key ? Expression.Convert(key.Bind(p, nullSafe: false), typeof(object)) : Expression.Constant(null, typeof(object))));
+                DataListRowMembers<T>.Key,
+                schema.RowKeyAccessor is { } key ? key.BindBoxed(p, nullSafe: false) : Expression.Constant(null, typeof(object))));
         return page.Select(Expression.Lambda<Func<T, DataListRow<T>>>(init, p));
     }
 
-    private static IQueryable<T> Skip<T>(IQueryable<T> source, int count) =>
-        count <= 0 ? source : QueryableBuilder.Window(source, QueryableBuilder.SkipMethod, count);
+    private static class DataListRowMembers<T>
+    {
+        public static readonly MemberInfo Item = MemberOf<T>(r => r.Item);
+        public static readonly MemberInfo SortValues = MemberOf<object?[]>(r => r.SortValues);
+        public static readonly MemberInfo Key = MemberOf<object?>(r => r.Key);
 
-    private static IQueryable<T> Take<T>(IQueryable<T> source, int count) => QueryableBuilder.Window(source, QueryableBuilder.TakeMethod, count);
+        private static MemberInfo MemberOf<TProp>(Expression<Func<DataListRow<T>, TProp>> selector) =>
+            ((MemberExpression)selector.Body).Member;
+    }
 
     private static DataListQuery<T> ApplyCursor<T>(
         DataListSchema<T> schema,
@@ -381,7 +453,7 @@ public static class QueryableDataList
         DataListPaging.Cursor cursor)
     {
         var keyAccessor = schema.RowKeyAccessor ?? throw new InvalidOperationException("Cursor paging needs a row key: declare RowKey(e => e.Id) in the schema.");
-        CursorPaging.Validate(sort.Select(s => s.Field).ToList(), keyAccessor);
+        CursorPaging.Validate(sort.Select(s => s.Field).ToList(), keyAccessor, schema.GuidCursorAllowed);
 
         var signature = CursorPaging.Signature(sort.Select(s => s.Rule).ToList());
         var rows = matching;
@@ -389,19 +461,19 @@ public static class QueryableDataList
         {
             if (string.IsNullOrEmpty(text)) continue;
             // A cursor that does not decode, or was made for another sort, ends the walk (an empty page), like the in-memory executor.
-            if (!DataListCursor.TryDecode(text, signature, sort.Count, out var keyText, out var texts)
+            if (!DataListCursor.TryDecode(text, signature, sort.Count, out var keyText, out var texts, schema.CursorCodec)
                 || !CursorPaging.TryParse(sort.Select(s => s.Field).ToList(), texts, out var parsed)
                 || !TextConvert.TryParse(keyText, keyAccessor.UnderlyingType, out var key))
             {
-                var none = Take(matching, 0);
+                var none = QueryableBuilder.Take(matching, 0);
                 return new DataListQuery<T>(matching, none, ToRows(schema, none, sort), cursor.Count);
             }
 
             var p = Expression.Parameter(typeof(T), "e");
-            rows = rows.Where(Expression.Lambda<Func<T, bool>>(QueryableBuilder.Beyond(p, sort, parsed, keyAccessor, key, forward), p));
+            rows = rows.Where(Expression.Lambda<Func<T, bool>>(QueryableBuilder.Beyond(schema, p, sort, parsed, keyAccessor, key, forward), p));
         }
         // A backward page is the first rows of the reverse order: the ones closest to Before, or to the end of the list. ToResult puts them back in order.
-        var page = Take(Order(schema, rows, sort, reverse: cursor.IsBackward), cursor.Take + 1);
+        var page = QueryableBuilder.Take(Order(schema, rows, sort, reverse: cursor.IsBackward), cursor.Take + 1);
         return new DataListQuery<T>(matching, page, ToRows(schema, page, sort), cursor.Count);
     }
 }
@@ -417,21 +489,22 @@ internal static class CursorPaging
         $"The sort field '{key}' ({type.Name}) cannot be carried by a cursor, which holds text, numbers, dates, times, enums, booleans and GUIDs. "
         + $"Page this request by offset, sort it by another field, or keep '{key}' out of the sorts a client may choose when the list pages by cursor.";
 
-    public static void Validate<T>(List<DataListField<T>> sortFields, FieldAccessor key)
+    public static void Validate<T>(List<DataListField<T>> sortFields, FieldAccessor key, bool allowGuid)
     {
         foreach (var field in sortFields)
         {
             var type = field.Accessor.UnderlyingType;
             if (!TextConvert.IsSupported(type))
                 throw new InvalidOperationException(NotCarried(field.Key, type));
-            if (type == typeof(Guid))
+            if (type == typeof(Guid) && !allowGuid)
                 throw new InvalidOperationException(
-                    $"The sort field '{field.Key}' is a Guid: databases order Guids in their own way, so a keyset cursor cannot be built on it. Page this request by offset or sort it by another field.");
+                    $"The sort field '{field.Key}' is a Guid: databases order Guids in their own way, so a keyset cursor cannot be built on it by default. Page this request by offset, sort it by another field, or opt in with AllowGuidCursor() when using deterministic GUID ordering (such as UUIDv7).");
         }
         if (!TextConvert.IsSupported(key.UnderlyingType))
             throw new InvalidOperationException($"The row key ({key.UnderlyingType.Name}) cannot be carried by a cursor.");
-        if (key.UnderlyingType == typeof(Guid))
-            throw new InvalidOperationException("The row key is a Guid: databases order Guids in their own way, so a keyset cursor cannot use it as the tie-break. Use an integer or string key for the schema.");
+        if (key.UnderlyingType == typeof(Guid) && !allowGuid)
+            throw new InvalidOperationException(
+                "The row key is a Guid: databases order Guids in their own way, so a keyset cursor cannot use it as the tie-break by default. Use an integer or string key for the schema, or opt in with AllowGuidCursor() when using deterministic GUID ordering (such as UUIDv7).");
     }
 
     public static bool TryParse<T>(List<DataListField<T>> sortFields, string?[] texts, out object?[] values)
@@ -446,66 +519,43 @@ internal static class CursorPaging
     }
 }
 
-/// <summary>The generic plumbing of the applier: <c>Queryable</c> calls whose key types are only known at runtime (the type of a field), built as expression trees.</summary>
+/// <summary>Reflection-free query helpers: parameterized Skip/Take, keyset predicates, and facet bucket queries.</summary>
 internal static class QueryableBuilder
 {
-    internal const BindingFlags Internal = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-
-    private static readonly MethodInfo OrderByDef = Def((Func<IQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>)Queryable.OrderBy);
-    private static readonly MethodInfo OrderByDescendingDef = Def((Func<IQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>)Queryable.OrderByDescending);
-    private static readonly MethodInfo ThenByDef = Def((Func<IOrderedQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>)Queryable.ThenBy);
-    private static readonly MethodInfo ThenByDescendingDef = Def((Func<IOrderedQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>)Queryable.ThenByDescending);
-    public static readonly MethodInfo SkipMethod = Def((Func<IQueryable<int>, int, IQueryable<int>>)Queryable.Skip);
-    public static readonly MethodInfo TakeMethod = Def((Func<IQueryable<int>, int, IQueryable<int>>)Queryable.Take);
-    private static readonly MethodInfo GroupByDef = Def((Func<IQueryable<int>, Expression<Func<int, int>>, IQueryable<IGrouping<int, int>>>)Queryable.GroupBy);
-    private static readonly MethodInfo SelectDef = Def((Func<IQueryable<int>, Expression<Func<int, int>>, IQueryable<int>>)Queryable.Select);
-    private static readonly MethodInfo SelectManyWithResultDef = Def((Func<IQueryable<int>, Expression<Func<int, IEnumerable<int>>>, Expression<Func<int, int, int>>, IQueryable<int>>)Queryable.SelectMany);
-    private static readonly MethodInfo EnumerableSelectDef = Def((Func<IEnumerable<int>, Func<int, int>, IEnumerable<int>>)Enumerable.Select);
-    private static readonly MethodInfo EnumerableCountDef = Def((Func<IEnumerable<int>, int>)Enumerable.Count);
-    private static readonly MethodInfo EnumerableDistinctDef = Def((Func<IEnumerable<int>, IEnumerable<int>>)Enumerable.Distinct);
     private static readonly MethodInfo StringCompare = typeof(string).GetMethod(nameof(string.Compare), [typeof(string), typeof(string)])!;
+    private static readonly MethodInfo GuidCompareTo = typeof(Guid).GetMethod(nameof(Guid.CompareTo), [typeof(Guid)])!;
+    private static readonly PropertyInfo NullableGuidValue = typeof(Guid?).GetProperty(nameof(Nullable<Guid>.Value))!;
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is inferred from the field types of the application's own lambdas; see docs/platforms.md on runtimes.")]
-    public static LambdaExpression Lambda(Expression body, params ParameterExpression[] parameters) => Expression.Lambda(body, parameters);
-
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The delegate type is built from the row and element types of the application's own lambdas; see docs/platforms.md on runtimes.")]
-    private static LambdaExpression LambdaOf(Type delegateType, Expression body, params ParameterExpression[] parameters) => Expression.Lambda(delegateType, body, parameters);
-
-    private static MethodInfo Def(Delegate method) => method.Method.GetGenericMethodDefinition();
-
-    private const string Justification = "The key and element types are those of fields the application declared in its own lambdas, so the instantiations exist for its expressions already. Expression trees and IQueryable providers need a runtime that builds generic instantiations (CoreCLR, Mono); documented in docs/platforms.md.";
-
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = Justification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = Justification)]
-    private static IQueryable CallAny(IQueryable source, MethodInfo definition, Type[] typeArguments, params Expression[] arguments)
+    private static class WindowMethods<T>
     {
-        var call = Expression.Call(definition.MakeGenericMethod(typeArguments), [source.Expression, .. arguments]);
-        return source.Provider.CreateQuery(call);
+        public static readonly MethodInfo Skip = ((Func<IQueryable<T>, int, IQueryable<T>>)Queryable.Skip).Method;
+        public static readonly MethodInfo Take = ((Func<IQueryable<T>, int, IQueryable<T>>)Queryable.Take).Method;
     }
 
-    private static IQueryable<T> Call<T>(IQueryable<T> source, MethodInfo definition, Type[] typeArguments, params Expression[] arguments) =>
-        (IQueryable<T>)CallAny(source, definition, typeArguments, arguments);
-
-    public static IQueryable<T> AddOrder<T>(IQueryable<T> source, LambdaExpression key, bool descending, bool first)
+    /// <summary>Skip with the count in a typed holder, so the provider sees a member access and emits a parameter (a literal would give each page its own query plan).</summary>
+    public static IQueryable<T> Skip<T>(IQueryable<T> source, int count)
     {
-        var definition = first
-            ? (descending ? OrderByDescendingDef : OrderByDef)
-            : (descending ? ThenByDescendingDef : ThenByDef);
-        return Call(source, definition, [typeof(T), key.ReturnType], Expression.Quote(key));
+        if (count <= 0) return source;
+        var param = Expression.Field(Expression.Constant(new TypedBox<int>(count)), TypedBox<int>.ValueField);
+        return source.Provider.CreateQuery<T>(Expression.Call(WindowMethods<T>.Skip, source.Expression, param));
     }
 
-    /// <summary>Skip or take with the count in a holder, so the provider sees a member access and emits a parameter (a literal would give each page its own query plan).</summary>
-    public static IQueryable<T> Window<T>(IQueryable<T> source, MethodInfo definition, int count) =>
-        Call(source, definition, [typeof(T)], Expression.Convert(Expression.Field(Expression.Constant(new ValueBox(count)), ValueBox.ValueField), typeof(int)));
+    /// <summary>Take with the count in a typed holder, so the provider sees a member access and emits a parameter.</summary>
+    public static IQueryable<T> Take<T>(IQueryable<T> source, int count)
+    {
+        var param = Expression.Field(Expression.Constant(new TypedBox<int>(count)), TypedBox<int>.ValueField);
+        return source.Provider.CreateQuery<T>(Expression.Call(WindowMethods<T>.Take, source.Expression, param));
+    }
 
     // ---- keyset
 
     /// <summary>
-    /// The rows that sort strictly after the cursor (<paramref name="after"/>) or strictly before it. After: for some sort field i, all the fields before it
-    /// equal the cursor's and field i comes after (nulls last, so a null is after every value and nothing is after a null), or all fields are equal and the
-    /// row key is greater. Before is the mirror: field i comes before (every value is before a null, and a null is before nothing), or the key is smaller.
+    /// The rows that sort strictly after the cursor (<paramref name="after"/>) or strictly before it. For fields using <see cref="DataListNullOrder.NullsLast"/>,
+    /// nulls sort after every value and nothing sorts after a null; for non-null fields or <see cref="DataListNullOrder.DatabaseDefault"/>, pure range comparisons
+    /// without null-flag wrappers are emitted so SQL indexes can be used directly.
     /// </summary>
     public static Expression Beyond<T>(
+        DataListSchema<T> schema,
         ParameterExpression p,
         List<(DataListField<T> Field, DataListSort Rule)> sort,
         object?[] values,
@@ -517,29 +567,54 @@ internal static class QueryableBuilder
         Expression? equalSoFar = null;
         for (var i = 0; i < sort.Count; i++)
         {
-            var accessor = sort[i].Field.Accessor;
-            var value = accessor.Bind(p, nullSafe: false);
-            var isNull = Expression.Equal(value, Expression.Constant(null, value.Type));
+            var field = sort[i].Field;
+            var accessor = field.Accessor;
+            var value = accessor.BindRaw(p);
             var cursorValue = values[i];
             // "later" in the direction of the sort: greater when ascending, smaller when descending
             var later = after != sort[i].Rule.Descending;
-            Expression? beyond = (cursorValue, after) switch
+            var needsNullFlag = QueryableDataList.NeedsNullFlag(schema, field);
+            var isNull = accessor.IsNullExpression(p, nullSafe: false);
+
+            Expression? beyond;
+            Expression equal;
+            if (needsNullFlag && isNull is not null)
             {
-                (null, true) => null,
-                (null, false) => Expression.Not(isNull),
-                (_, true) => Expression.OrElse(isNull, Relational(value, cursorValue, accessor, greater: later)),
-                (_, false) => Expression.AndAlso(Expression.Not(isNull), Relational(value, cursorValue, accessor, greater: later)),
-            };
+                beyond = (cursorValue, after) switch
+                {
+                    (null, true) => null,
+                    (null, false) => Expression.Not(isNull),
+                    (_, true) => Expression.OrElse(isNull, Relational(value, cursorValue, accessor, greater: later)),
+                    (_, false) => Expression.AndAlso(Expression.Not(isNull), Relational(value, cursorValue, accessor, greater: later)),
+                };
+                equal = cursorValue is null ? isNull : Expression.Equal(value, FilterExpressions.Param(cursorValue, value.Type));
+            }
+            else if (cursorValue is not null)
+            {
+                // Index-friendly keyset comparison: no OR IS NULL / AND IS NOT NULL wrapper.
+                beyond = Relational(value, cursorValue, accessor, greater: later);
+                equal = Expression.Equal(value, FilterExpressions.Param(cursorValue, value.Type));
+            }
+            else if (isNull is not null)
+            {
+                beyond = later ? Expression.Not(isNull) : null;
+                equal = isNull;
+            }
+            else
+            {
+                beyond = after ? null : Expression.Constant(true);
+                equal = Expression.Constant(false);
+            }
+
             if (beyond is not null) result = FilterExpressions.Or(result, FilterExpressions.And(equalSoFar, beyond));
-            var equal = cursorValue is null ? isNull : Expression.Equal(value, FilterExpressions.Param(cursorValue, accessor.LiftedType));
             equalSoFar = FilterExpressions.And(equalSoFar, equal);
         }
-        var keyExpression = key.Bind(p, nullSafe: false);
+        var keyExpression = key.BindRaw(p);
         var keyBeyond = Relational(keyExpression, keyValue!, key, greater: after);
         return FilterExpressions.Or(result, FilterExpressions.And(equalSoFar, keyBeyond))!;
     }
 
-    /// <summary><c>value &gt; bound</c> or <c>value &lt; bound</c> for the type of the field; operators the type lacks (text, bool, enum) are spelled in a way providers translate.</summary>
+    /// <summary><c>value &gt; bound</c> or <c>value &lt; bound</c> for the type of the field; operators the type lacks (text, bool, enum, Guid) are spelled in a way providers translate.</summary>
     private static Expression Relational(Expression value, object bound, FieldAccessor accessor, bool greater)
     {
         var type = accessor.UnderlyingType;
@@ -552,126 +627,82 @@ internal static class QueryableBuilder
         {
             var b = (bool)bound;
             // false < true: after false is true, after true is nothing; before true is false, before false is nothing
-            if (greater) return b ? Expression.Constant(false) : Expression.Equal(value, FilterExpressions.Param(true, typeof(bool?)));
-            return b ? Expression.Equal(value, FilterExpressions.Param(false, typeof(bool?))) : Expression.Constant(false);
+            if (greater) return b ? Expression.Constant(false) : Expression.Equal(value, FilterExpressions.Param(true, value.Type));
+            return b ? Expression.Equal(value, FilterExpressions.Param(false, value.Type)) : Expression.Constant(false);
+        }
+        if (type == typeof(Guid))
+        {
+            var target = value.Type == typeof(Guid?) ? Expression.Property(value, NullableGuidValue) : value;
+            var compare = Expression.Call(target, GuidCompareTo, FilterExpressions.Param(bound, typeof(Guid)));
+            return greater ? Expression.GreaterThan(compare, Expression.Constant(0)) : Expression.LessThan(compare, Expression.Constant(0));
         }
         Expression left = value;
         Expression right;
         if (type.IsEnum)
         {
             var underlying = Enum.GetUnderlyingType(type);
-            var lifted = FieldAccessor.Lift(underlying);
-            left = Expression.Convert(value, lifted);
-            right = FilterExpressions.Param(Convert.ChangeType(bound, underlying, System.Globalization.CultureInfo.InvariantCulture), lifted);
+            var targetType = accessor.IsLeafNullable ? LiftIntegral(underlying) : underlying;
+            left = Expression.Convert(value, targetType);
+            right = FilterExpressions.Param(Convert.ChangeType(bound, underlying, CultureInfo.InvariantCulture), targetType);
         }
         else
         {
-            right = FilterExpressions.Param(bound, accessor.LiftedType);
+            right = FilterExpressions.Param(bound, value.Type);
         }
         return greater ? Expression.GreaterThan(left, right) : Expression.LessThan(left, right);
+    }
+
+    private static Type LiftIntegral(Type underlying)
+    {
+        if (underlying == typeof(int)) return typeof(int?);
+        if (underlying == typeof(long)) return typeof(long?);
+        if (underlying == typeof(byte)) return typeof(byte?);
+        if (underlying == typeof(short)) return typeof(short?);
+        if (underlying == typeof(uint)) return typeof(uint?);
+        if (underlying == typeof(ulong)) return typeof(ulong?);
+        if (underlying == typeof(sbyte)) return typeof(sbyte?);
+        if (underlying == typeof(ushort)) return typeof(ushort?);
+        return typeof(int?);
     }
 
     // ---- facets
 
     /// <summary>The group-by of a facet: every distinct non-empty value of the field of <paramref name="rows"/> and the number of rows that have it.</summary>
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = Justification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = Justification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = Justification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = Justification)]
     public static IQueryable<DataListFacetBucket> Buckets<T>(DataListSchema<T> schema, DataListField<T> field, IQueryable<T> rows, IReadOnlyList<string>? values = null)
     {
-        var accessor = field.Accessor;
-        var p = Expression.Parameter(typeof(T), "e");
-        var bucketType = typeof(DataListFacetBucket);
         // a facet scoped to values counts all of them, whatever the cap of an open facet
         var cap = values is { Count: > 0 } ? Math.Max(schema.MaxFacetBuckets, values.Count) : schema.MaxFacetBuckets;
 
         if (!field.IsCollection)
         {
-            var value = accessor.Bind(p, nullSafe: false);
-            var keyType = value.Type;
-            Expression keep = Expression.Not(FilterExpressions.IsEmpty(value, accessor));
+            var p = Expression.Parameter(typeof(T), "e");
+            var rawValue = field.Accessor.BindRaw(p);
+            Expression keep = Expression.Not(FilterExpressions.EmptyScalar(field.Accessor, p, inMemory: false));
             // Only some values: in the query, so the cap of buckets applies to them alone.
-            if (values is { Count: > 0 }) keep = Expression.AndAlso(keep, FilterExpressions.ValuesRule(value, accessor, values, inMemory: false));
-            var filtered = rows.Where(Expression.Lambda<Func<T, bool>>(keep, p));
-            var grouped = CallAny(filtered, GroupByDef, [typeof(T), keyType], Expression.Quote(QueryableBuilder.Lambda(value, p)));
-            return Project(grouped, typeof(IGrouping<,>).MakeGenericType(keyType, typeof(T)), typeof(T), countOf: null, cap);
+            if (values is { Count: > 0 }) keep = Expression.AndAlso(keep, FilterExpressions.ValuesRule(rawValue, field, values, inMemory: false));
+            return field.QueryAdapter.ScalarBuckets(rows, p, rawValue, keep, cap);
         }
 
-        // A collection: one (row key, value) pair per element, then the distinct rows per value. A row is counted once per value. The result-selector form
-        // of SelectMany is what providers translate to a join; a correlated Select inside the collection selector needs APPLY, which SQLite lacks.
-        var rowKey = schema.RowKeyAccessor
+        var rowKey = schema.RowKeyAdapter
             ?? throw new InvalidOperationException($"The facet '{field.Key}' is on a collection: a row is counted once per value, which needs a row key. Declare RowKey(e => e.Id) in the schema.");
-        var source = field.Source;
-        var keyValue = rowKey.Bind(p, nullSafe: false);
-        var pairType = typeof(FacetPair<,>).MakeGenericType(keyValue.Type, accessor.LiftedType);
-        var x = Expression.Parameter(source.ElementType!, "x");
-        var elementValue = accessor.Bind(x, nullSafe: false);
-        var pair = Expression.MemberInit(
-            Expression.New(pairType),
-            Expression.Bind(pairType.GetProperty(nameof(FacetPair<int, int>.Row))!, keyValue),
-            Expression.Bind(pairType.GetProperty(nameof(FacetPair<int, int>.Value))!, elementValue));
-        var enumerableType = typeof(IEnumerable<>).MakeGenericType(source.ElementType!);
-        var collection = source.Collection!.Bind(p, nullSafe: false);
-        // typed as Func<T, IEnumerable<TElem>> with the property as the body (a list is reference-assignable), without a Convert node a provider cannot translate
-        var collectionSelector = LambdaOf(typeof(Func<,>).MakeGenericType(typeof(T), enumerableType), collection, p);
-        var pairs = CallAny(rows, SelectManyWithResultDef, [typeof(T), source.ElementType!, pairType], Expression.Quote(collectionSelector), Expression.Quote(Lambda(pair, p, x)));
 
-        var q = Expression.Parameter(pairType, "q");
-        var pairValue = Member(q, nameof(FacetPair<int, int>.Value));
-        Expression keepPair = Expression.Not(FilterExpressions.IsEmpty(pairValue, accessor));
-        if (values is { Count: > 0 }) keepPair = Expression.AndAlso(keepPair, FilterExpressions.ValuesRule(pairValue, accessor, values, inMemory: false));
-        var nonEmpty = QueryableBuilder.Lambda(keepPair, q);
-        var whereMethod = ((Func<IQueryable<int>, Expression<Func<int, bool>>, IQueryable<int>>)Queryable.Where).Method.GetGenericMethodDefinition();
-        var nonEmptyPairs = CallAny(pairs, whereMethod, [pairType], Expression.Quote(nonEmpty));
-        var groupedPairs = CallAny(nonEmptyPairs, GroupByDef, [pairType, accessor.LiftedType], Expression.Quote(QueryableBuilder.Lambda(pairValue, q)));
-        return Project(groupedPairs, typeof(IGrouping<,>).MakeGenericType(accessor.LiftedType, pairType), pairType, countOf: nameof(FacetPair<int, int>.Row), cap);
-    }
-
-    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = Justification)]
-    private static MemberExpression Member(Expression instance, string name) =>
-        Expression.MakeMemberAccess(instance, instance.Type.GetProperty(name)!);
-
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = Justification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = Justification)]
-    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = Justification)]
-    private static IQueryable<DataListFacetBucket> Project(IQueryable grouped, Type groupingType, Type elementType, string? countOf, int maxBuckets)
-    {
-        var g = Expression.Parameter(groupingType, "g");
-        Expression count;
-        if (countOf is null)
+        Expression KeepPair(Expression pairValue)
         {
-            count = Expression.Call(EnumerableCountDef.MakeGenericMethod(elementType), g);
+            Expression keepPair = Expression.Not(FilterExpressions.IsEmptyLeaf(pairValue, field.Accessor));
+            if (values is { Count: > 0 }) keepPair = Expression.AndAlso(keepPair, FilterExpressions.ValuesRule(pairValue, field, values, inMemory: false));
+            return keepPair;
         }
-        else
-        {
-            // COUNT(DISTINCT row key): a row with the same value on two elements counts once
-            var e = Expression.Parameter(elementType, "r");
-            var rowOf = Expression.Call(
-                EnumerableSelectDef.MakeGenericMethod(elementType, elementType.GetProperty(countOf)!.PropertyType),
-                g,
-                QueryableBuilder.Lambda(Member(e, countOf), e));
-            var distinct = Expression.Call(EnumerableDistinctDef.MakeGenericMethod(elementType.GetProperty(countOf)!.PropertyType), rowOf);
-            count = Expression.Call(EnumerableCountDef.MakeGenericMethod(elementType.GetProperty(countOf)!.PropertyType), distinct);
-        }
-        // the most counted values first, ties by value, and one more than the cap: a result longer than the cap says that the facet is truncated
-        var keyMember = Member(g, "Key");
-        grouped = CallAny(grouped, OrderByDescendingDef, [groupingType, typeof(int)], Expression.Quote(QueryableBuilder.Lambda(count, g)));
-        grouped = CallAny(grouped, ThenByDef, [groupingType, keyMember.Type], Expression.Quote(QueryableBuilder.Lambda(keyMember, g)));
-        grouped = CallAny(grouped, TakeMethod, [groupingType], Expression.Convert(Expression.Field(Expression.Constant(new ValueBox(maxBuckets + 1)), ValueBox.ValueField), typeof(int)));
-        var bucket = Expression.MemberInit(
-            Expression.New(typeof(DataListFacetBucket)),
-            Expression.Bind(typeof(DataListFacetBucket).GetProperty(nameof(DataListFacetBucket.Value), QueryableBuilder.Internal)!, Expression.Convert(Member(g, "Key"), typeof(object))),
-            Expression.Bind(typeof(DataListFacetBucket).GetProperty(nameof(DataListFacetBucket.Count))!, count));
-        var select = SelectDef.MakeGenericMethod(groupingType, typeof(DataListFacetBucket));
-        var call = Expression.Call(select, grouped.Expression, Expression.Quote(QueryableBuilder.Lambda(bucket, g)));
-        return grouped.Provider.CreateQuery<DataListFacetBucket>(call);
+
+        return field.QueryAdapter.CollectionBuckets(rows, rowKey, KeepPair, cap);
     }
 }
 
 /// <summary>A (row key, value) pair read from one element of a collection field, so a facet can count distinct rows per value.</summary>
 internal sealed class FacetPair<TRow, TValue>
 {
+    public static readonly MemberInfo RowMember = ((MemberExpression)((Expression<Func<FacetPair<TRow, TValue>, TRow?>>)(p => p.Row)).Body).Member;
+    public static readonly MemberInfo ValueMember = ((MemberExpression)((Expression<Func<FacetPair<TRow, TValue>, TValue?>>)(p => p.Value)).Body).Member;
+
     public TRow? Row { get; set; }
 
     public TValue? Value { get; set; }

@@ -116,6 +116,20 @@ public enum DataListPagingPolicy
     RequirePage,
 }
 
+/// <summary>How SQL queries built by <see cref="QueryableDataList"/> order null values when sorting.</summary>
+public enum DataListNullOrder
+{
+    /// <summary>
+    /// Nulls sort last in both ascending and descending directions (the default, matching in-memory execution).
+    /// For nullable columns this emits a <c>CASE WHEN col IS NULL THEN 1 ELSE 0 END</c> ordering prefix.
+    /// </summary>
+    NullsLast,
+    /// <summary>
+    /// Uses the database's native null ordering without a <c>CASE WHEN ... IS NULL</c> prefix, allowing SQL indexes on nullable columns to be used directly.
+    /// </summary>
+    DatabaseDefault,
+}
+
 /// <summary>Enums on the wire: camelCase strings matching the URL names (<c>isAnyOf</c>, <c>grid</c>); an integer is rejected.</summary>
 internal sealed class WireEnumConverter<TEnum>() : JsonStringEnumConverter<TEnum>(JsonNamingPolicy.CamelCase, allowIntegerValues: false)
     where TEnum : struct, Enum;

@@ -25,9 +25,12 @@ The samples that run a request use two names from the first guide: `schema`, the
 - [Answer requests from an API endpoint](#answer-requests-from-an-api-endpoint)
 - [Describe the query parameters in OpenAPI](#describe-the-query-parameters-in-openapi)
 - [Run a request on EF Core](#run-a-request-on-ef-core)
+- [Keep an index usable when you sort](#keep-an-index-usable-when-you-sort)
+- [Sign or encrypt the cursors](#sign-or-encrypt-the-cursors)
 - [Page without counting the rows](#page-without-counting-the-rows)
 - [Translate a filter for another backend](#translate-a-filter-for-another-backend)
 - [Read and write the list state as a URL](#read-and-write-the-list-state-as-a-url)
+- [Keep groups with OR in the URL](#keep-groups-with-or-in-the-url)
 - [Build your own list component on the query layer](#build-your-own-list-component-on-the-query-layer)
 - [Bind several query keys to one record](#bind-several-query-keys-to-one-record)
 - [Link to a state in static server rendering](#link-to-a-state-in-static-server-rendering)
@@ -183,7 +186,7 @@ var request = new DataListRequest(
     new DataListPaging.Offset(Skip: 0, Take: 10),
     [new DataListSort("status"), new DataListSort("age", Descending: true)],
     DataListFilterGroup.And(
-        new FilterRule("age", FilterOperator.Between, new FilterValue.Range(new FilterValue.Number(30), null)),
+        new FilterRule("age", FilterOperator.Between, new FilterValue.NumberRange(30, null)),
         DataListFilterGroup.Or(
             new FilterRule("status", FilterOperator.IsAnyOf, new FilterValue.List(["Active", "Closed"])),
             new FilterRule("tag", FilterOperator.Is, new FilterValue.Text("vip")))),
@@ -198,7 +201,7 @@ foreach (var option in page.Facets![0].Options)
 }
 ```
 
-The filter is a tree: an AND group holding an `age` range and an OR group. A range with a missing bound (`new FilterValue.Range(new FilterValue.Number(30), null)`) is open on that side.
+The filter is a tree: an AND group holding an `age` range and an OR group. A range with a missing bound (`new FilterValue.NumberRange(30, null)`) is open on that side. Dates use `FilterValue.DateRange`, and instants, for a filter with hours or minutes, `FilterValue.MomentRange`.
 
 Each facet of the result has a list of `DataListFacetOption`, a value and the number of rows that have it.
 
@@ -467,7 +470,20 @@ public static class OrderSchema
 }
 ```
 
-Then apply the request:
+When you need nothing between the steps, one call runs the count, the page and the facets:
+
+```csharp
+using Klyroo.Query.EntityFrameworkCore;
+
+DataListResult<OrderRow> result = await OrderSchema.Value.ExecuteAsync(rows, request, cancellationToken);
+
+// Or as the DataListProvider<T> a list component takes.
+DataListProvider<OrderRow> provider = OrderSchema.Value.ToEfProvider(rows);
+```
+
+`rows` is the query of the code below, with your authorization already applied. For a database library other than EF Core, implement `IAsyncQueryExecutor` (`CountAsync` and `ToListAsync`) and pass it to the `ExecuteAsync` of `Klyroo.Query.Core`.
+
+To see or change each query, apply the request yourself:
 
 ```csharp
 using Klyroo.Query.EntityFrameworkCore;
@@ -524,8 +540,8 @@ The results equal those of `ExecuteInMemory` over the same rows (the tests of th
 
 - Text case and accents follow the database. The expressions contain no `ToLower`, so `is`, `isNot`, option lists, the sort and facet values follow the collation of the column, and `contains`, `startsWith`, `endsWith` and the search follow whatever your provider translates `Contains`, `StartsWith` and `EndsWith` to. On EF Core 10 and 11 with SQLite `Contains` is an `instr()` and case sensitive: a search for `ALICE` finds nothing where the in-memory executor finds `Alice`. `StartsWith` and `EndsWith` are a `LIKE`, which SQLite compares ignoring the case of ASCII letters only (`gra` finds `Grace`, `élo` does not find `Élodie`). Check your provider.
 - Text sorts in the database order, not the natural order of memory.
-- Cursor paging refuses a `Guid` sort field or row key, because databases order Guids in their own way.
-- Sorting a nullable or reference-typed column puts a `CASE WHEN x IS NULL THEN 1 ELSE 0 END` flag before the value, to keep nulls last in both directions. An expression like that is not an index column, so a provider may not use an index on that column to serve the `ORDER BY`. Sorting by a non-nullable value-type member of the row (an `int`, a `decimal`) adds no flag.
+- Cursor paging refuses a `Guid` sort field or row key, because databases order Guids in their own way. When yours orders them the same way each time (UUIDv7 keys on PostgreSQL, for example), allow them with `AllowGuidCursor()` on the schema.
+- Sorting a nullable or reference-typed column puts a `CASE WHEN x IS NULL THEN 1 ELSE 0 END` flag before the value, to keep nulls last in both directions. An expression like that is not an index column, so a provider may not use an index on that column to serve the `ORDER BY`: [Keep an index usable when you sort](#keep-an-index-usable-when-you-sort) removes it. Sorting by a non-nullable value-type member of the row (an `int`, a `decimal`) adds no flag.
 
 SQLite also cannot order or compare `DateTimeOffset` values. Sorting by one throws `NotSupportedException: SQLite does not support expressions of type 'DateTimeOffset' in ORDER BY clauses`. Declare a converter on the context, here to UTC ticks:
 
@@ -545,6 +561,66 @@ public sealed class UtcTicksConverter() : ValueConverter<DateTimeOffset, long>(
 ```
 
 Other providers: check the types of your fields against what the provider can compare.
+
+## Keep an index usable when you sort
+
+Goal: let the database serve a sort from an index.
+
+Nulls come last in both directions, which costs a `CASE WHEN x IS NULL` in the `ORDER BY` of every column that can be null, and a `string` can. Say that a column has no nulls, and the flag goes away:
+
+```csharp
+.Field(o => o.Reference, f => f.NotNull().Sortable())
+```
+
+Only do it for a column that is `NOT NULL` in the database. For columns that do hold nulls, `NullOrdering(DataListNullOrder.DatabaseDefault)` on the schema drops the flag of every sort, and the place of the nulls is then the one your database chooses. The default is `DataListNullOrder.NullsLast`.
+
+## Sign or encrypt the cursors
+
+Goal: hide the sort values that a cursor carries, or refuse a cursor that was edited.
+
+A cursor is readable: it holds the sort values and the key of a row in Base64. Give the schema an `IDataListCursorCodec` to change that. This one encrypts and authenticates them:
+
+```csharp
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using Klyroo.Query;
+
+public sealed class EncryptedCursors(byte[] key) : IDataListCursorCodec
+{
+    private const int Nonce = 12, Tag = 16;
+
+    public string Encode(ReadOnlySpan<byte> payload)
+    {
+        var output = new byte[Nonce + Tag + payload.Length];
+        RandomNumberGenerator.Fill(output.AsSpan(0, Nonce));
+        using var aes = new AesGcm(key, Tag);
+        aes.Encrypt(output.AsSpan(0, Nonce), payload, output.AsSpan(Nonce + Tag), output.AsSpan(Nonce, Tag));
+        return Base64Url.EncodeToString(output);
+    }
+
+    public bool TryDecode(string cursor, out byte[] payload)
+    {
+        payload = [];
+        try
+        {
+            var input = Base64Url.DecodeFromChars(cursor);
+            if (input.Length < Nonce + Tag) return false;
+            var plain = new byte[input.Length - Nonce - Tag];
+            using var aes = new AesGcm(key, Tag);
+            aes.Decrypt(input.AsSpan(0, Nonce), input.AsSpan(Nonce + Tag), input.AsSpan(Nonce, Tag), plain);
+            payload = plain;
+            return true;
+        }
+        catch (Exception e) when (e is FormatException or CryptographicException)
+        {
+            return false;
+        }
+    }
+}
+```
+
+Pass it with `.CursorCodec(new EncryptedCursors(key))` on the schema, with a 32-byte key from your configuration. Return `false` for a cursor you do not accept: do not throw. The codec serves memory and database paging alike, so every server that answers the list needs the same key.
 
 ## Page without counting the rows
 
@@ -570,6 +646,15 @@ DataListResult<OrderRow> result = schema.ToResult(request, page);
 ```
 
 The code of `QueryOrdersAsync` in [Run a request on EF Core](#run-a-request-on-ef-core) needs no change: it counts only when `WantsTotal` is true. `ExecuteInMemory` leaves `TotalCount` out the same way and sets the same flags, and the JSON form of the paging is `{ "type": "offset", "skip": 50, "take": 25, "count": false }`; a request without `count` is counted, as before.
+
+From the state of a list, `ToRequest` builds the request with a `DataListRequestOptions`. An offset page is counted and a cursor page is not, unless `IncludeCount` says otherwise:
+
+```csharp
+DataListRequest uncounted = state.ToRequest(new DataListRequestOptions { IncludeCount = false });
+DataListRequest counted = state.ToRequest(new DataListRequestOptions { CursorPaging = true, IncludeCount = true });
+```
+
+To send the totals of a footer with the page, set `Summaries` of the `DataListResult<T>`: one `DataListSummaryEntry` per field key (`DataListSummaryEntry.FromNumber(total)`), so the list needs no second request.
 
 ## Translate a filter for another backend
 
@@ -602,7 +687,9 @@ public static class FilterText
         FilterValue.Number number => number.Value.ToString(CultureInfo.InvariantCulture),
         FilterValue.Date date => date.Value.ToString("O", CultureInfo.InvariantCulture),
         FilterValue.Moment moment => moment.Value.ToString("O", CultureInfo.InvariantCulture),
-        FilterValue.Range range => $"{Describe(range.From)}..{Describe(range.To)}",
+        FilterValue.NumberRange range => string.Create(CultureInfo.InvariantCulture, $"{range.From}..{range.To}"),
+        FilterValue.DateRange range => string.Create(CultureInfo.InvariantCulture, $"{range.From:O}..{range.To:O}"),
+        FilterValue.MomentRange range => string.Create(CultureInfo.InvariantCulture, $"{range.From:O}..{range.To:O}"),
     };
 }
 ```
@@ -634,7 +721,7 @@ DataListState state = schema.DefaultState with
     [
         .. schema.DefaultState.Filters,
         new FilterRule("status", FilterOperator.IsAnyOf, new FilterValue.List(["Active", "Closed"])),
-        new FilterRule("age", FilterOperator.Between, new FilterValue.Range(new FilterValue.Number(20), new FilterValue.Number(40))),
+        new FilterRule("age", FilterOperator.Between, new FilterValue.NumberRange(20, 40)),
     ],
     Page = 2,
 };
@@ -667,7 +754,7 @@ A value is a comma-separated list. A comma, `~` or `%` inside a value is written
 Some behaviors follow from the rule that defaults are left out:
 
 - The state of an untouched list produces no keys. Always start from `schema.DefaultState`, not `DataListState.Initial`: the default state includes the default filter rules, and a default rule that is missing from `Filters` is written as removed (`f.archived=`).
-- State filters combine with AND, one rule per key and operator. Groups with OR exist in a request, not in the URL form.
+- State filters combine with AND, one rule per key and operator. Groups with OR are left out of the URL unless you [ask for them](#keep-groups-with-or-in-the-url).
 - A filter key that repeats (`f.status=Paid&f.status=Draft`, what a GET form with a checkbox per option sends) is read as one value, and a range can arrive as `f.<key>.from` and `f.<key>.to`.
 
 With several lists on one page, give each a prefix so their keys never collide:
@@ -680,6 +767,31 @@ IReadOnlyDictionary<string, string> query = DataListStateQuery.ToQuery(
     prefix: "customers");
 // customers.q=alice, customers.p=3
 ```
+
+## Keep groups with OR in the URL
+
+Goal: share a link to a filter such as "active, or older than 60".
+
+`Filters` of a state is a flat list. Set `FilterGroup` for a tree, and turn on `EncodeFilterGroups` where you write and where you read:
+
+```csharp
+var options = new DataListQueryOptions { EncodeFilterGroups = true };
+
+DataListState state = schema.DefaultState with
+{
+    FilterGroup = new DataListFilterGroup(FilterCombinator.Or,
+    [
+        new FilterRule("status", FilterOperator.Is, new FilterValue.Text("Active")),
+        new FilterRule("age", FilterOperator.Gt, new FilterValue.Number(60)),
+    ]),
+};
+
+IReadOnlyDictionary<string, string> query = DataListStateQuery.ToQuery(state, schema, options);
+DataListState read = DataListStateQuery.FromQuery(
+    query.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value)), schema, options);
+```
+
+The tree is one key, `fg` (`FilterTreeKey` renames it), and a flat list still has its readable `f.` keys. To write URLs in a form of your own, implement `IDataListUrlCodec` and set it as `Codec` of the options.
 
 ## Build your own list component on the query layer
 
@@ -696,14 +808,16 @@ foreach (DataListFieldInfo field in schema.FieldInfos)
 {
     if (field.IsCollection) continue;
     // Null-safe along the path, collections joined by commas; null for a null value.
-    string? text = schema.FormatField(row, field.Key, format: "N0", provider: CultureInfo.CurrentCulture);
+    string? text = schema.Rows.FormatField(row, field.Key, format: "N0", provider: CultureInfo.CurrentCulture);
 
     // A numeric field as a number, for a total; false for text, dates, collections and nulls.
-    if (schema.TryReadNumber(row, field.Key, out decimal number)) total += number;
+    if (schema.Rows.TryReadNumber(row, field.Key, out decimal number)) total += number;
 }
 ```
 
-Claim the prefix first, so that a second list with the same one fails with a message instead of overwriting the keys of the first. `Claim` returns a `QueryClaim`. Dispose it with the component:
+`Query.BindDataList(schema, owner: "customer list", RendererInfo, prefix: "customers")` does all of the above for a component: it claims the prefix, keeps `State` in step with the URL and writes a change in one navigation. Dispose the `QueryDataListState` it returns. On a host that is always interactive and that .NET does not recognize as such (a Windows app with .NET MAUI Blazor Hybrid), set `AlwaysInteractive` of `KlyrooQueryOptions` once: `AddKlyrooQuery(o => o.AlwaysInteractive = true)`.
+
+By hand, claim the prefix first, so that a second list with the same one fails with a message instead of overwriting the keys of the first. `Claim` returns a `QueryClaim`. Dispose it with the component:
 
 ```csharp
 private QueryClaim? _claim;
@@ -723,7 +837,7 @@ protected override void OnAfterRender(bool firstRender)
 public void Dispose() => _claim?.Dispose();
 ```
 
-`Snapshot` returns a copy, so a later write does not change it, and the empty prefix returns every key. `DataListSchema.DefaultFieldKey(e => e.Department.Name)` gives the key a field gets when the schema does not name one (`department.name`). For a GET form that submits a filter, `DataListStateQuery.FilterParameterName(key, op, filter)` names the field (`f.status`, or `f.status.isNot` for a non-default operator), `EscapeValue` writes a value the reader takes back unchanged, and `IncludeEmptyToken` is the value of the "include empty rows" field. `DataListSchema<T>.FormatField`, `TryReadNumber`, `CompareField` and `LocalInstants` also exist for the Klyroo packages: they are hidden from IntelliSense and may change without notice. `DataListFieldInfo.HasStructuredValue` says whether a field holds numbers, dates, times, GUIDs or booleans (text a person did not type, which a spreadsheet export need not guard against formulas).
+`Snapshot` returns a copy, so a later write does not change it, and the empty prefix returns every key. `DataListSchema.DefaultFieldKey(e => e.Department.Name)` gives the key a field gets when the schema does not name one (`department.name`). For a GET form that submits a filter, `DataListStateQuery.FilterParameterName(key, op, filter)` names the field (`f.status`, or `f.status.isNot` for a non-default operator), `EscapeValue` writes a value the reader takes back unchanged, and `IncludeEmptyToken` is the value of the "include empty rows" field. `schema.Rows` is a `DataListRowAccessor<T>`, which reads a row by the key of a field: `FormatField` and `TryReadNumber` as above, and `CompareField(first, second, key)`, which orders two rows as a sort on that field does. `DataListFieldInfo.HasStructuredValue` says whether a field holds numbers, dates, times, GUIDs or booleans (text a person did not type, which a spreadsheet export need not guard against formulas).
 
 ## Bind several query keys to one record
 

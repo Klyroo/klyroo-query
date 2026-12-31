@@ -54,7 +54,7 @@ public sealed class ComprehensiveQueryTests
     {
         var filter = DataListFilterGroup.And(
             new FilterRule("active", FilterOperator.Is, new FilterValue.Boolean(true)),
-            new FilterRule("salary", FilterOperator.Between, new FilterValue.Range(new FilterValue.Number(90_000m), new FilterValue.Number(130_000m))),
+            new FilterRule("salary", FilterOperator.Between, new FilterValue.NumberRange(90_000m, 130_000m)),
             DataListFilterGroup.Or(
                 new FilterRule("dept", FilterOperator.IsAnyOf, new FilterValue.List(["Engineering"])),
                 new FilterRule("note", FilterOperator.IsEmpty)));
@@ -112,7 +112,7 @@ public sealed class ComprehensiveQueryTests
             filters:
             [
                 new FilterRule("dept", FilterOperator.IsAnyOf, new FilterValue.List(["Engineering", "Product"])),
-                new FilterRule("salary", FilterOperator.Between, new FilterValue.Range(new FilterValue.Number(80_000m), new FilterValue.Number(140_000m)))
+                new FilterRule("salary", FilterOperator.Between, new FilterValue.NumberRange(80_000m, 140_000m))
             ],
             sort: [new DataListSort("salary", Descending: true)],
             page: 3,

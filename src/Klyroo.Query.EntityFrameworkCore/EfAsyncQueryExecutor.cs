@@ -4,10 +4,16 @@ namespace Klyroo.Query.EntityFrameworkCore;
 
 /// <summary>
 /// Runs the queries that <c>Klyroo.Query.Core</c> builds (<see cref="DataListQuery{T}"/>, <see cref="DataListFacetQuery{T}"/>) with the asynchronous operators
-/// of Entity Framework Core. They are plain static methods, so they work on any <see cref="IQueryable{T}"/> an EF Core provider can run.
+/// of Entity Framework Core. Implements <see cref="IAsyncQueryExecutor"/> via <see cref="Instance"/> and also exposes static <see cref="CountAsync{T}"/> and
+/// <see cref="ToListAsync{T}"/> methods.
 /// </summary>
-public static class EfAsyncQueryExecutor
+public sealed class EfAsyncQueryExecutor : IAsyncQueryExecutor
 {
+    private EfAsyncQueryExecutor() { }
+
+    /// <summary>The shared <see cref="IAsyncQueryExecutor"/> instance for Entity Framework Core queries.</summary>
+    public static EfAsyncQueryExecutor Instance { get; } = new();
+
     /// <summary>Counts the rows of a query in the database (<c>SELECT COUNT(*)</c>), for example <see cref="DataListQuery{T}.Matching"/>.</summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="query">A query of an Entity Framework Core provider.</param>
@@ -33,4 +39,10 @@ public static class EfAsyncQueryExecutor
         ArgumentNullException.ThrowIfNull(query);
         return await query.ToListAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    ValueTask<int> IAsyncQueryExecutor.CountAsync<T>(IQueryable<T> query, CancellationToken cancellationToken) =>
+        CountAsync(query, cancellationToken);
+
+    ValueTask<List<T>> IAsyncQueryExecutor.ToListAsync<T>(IQueryable<T> query, CancellationToken cancellationToken) =>
+        ToListAsync(query, cancellationToken);
 }

@@ -345,22 +345,17 @@ public sealed class DataListFilter
                 return value is FilterValue.Boolean;
             case FilterKind.Number:
                 return op == FilterOperator.Between
-                    ? IsValidRange(value, static v => v is FilterValue.Number)
+                    ? value is FilterValue.NumberRange { From: not null } or FilterValue.NumberRange { To: not null }
                     : value is FilterValue.Number;
             case FilterKind.Date:
                 return op == FilterOperator.Between
-                    ? IsValidRange(value, static v => v is FilterValue.Date or FilterValue.Moment)
+                    ? value is FilterValue.DateRange { From: not null } or FilterValue.DateRange { To: not null }
+                        or FilterValue.MomentRange { From: not null } or FilterValue.MomentRange { To: not null }
                     : value is FilterValue.Date or FilterValue.Moment;
             default:
                 return false;
         }
     }
-
-    private static bool IsValidRange(FilterValue value, Func<FilterValue, bool> bound) =>
-        value is FilterValue.Range { From: var from, To: var to }
-        && (from is not null || to is not null)
-        && (from is null || bound(from))
-        && (to is null || bound(to));
 
     internal static FilterOperator[] BaseOperators(FilterKind kind) => kind switch
     {

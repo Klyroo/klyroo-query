@@ -33,8 +33,7 @@ internal static class TextFold
 /// (<c>CompareInfo.IndexOf</c> with <c>IgnoreCase | IgnoreNonSpace</c>, invariant culture).</description></item>
 /// <item><description><b>Raw</b> (<c>inMemory: false</c>), for the IQueryable applier: the expression as written, <c>string.Contains</c> without any
 /// <c>ToLower</c> (the database collation decides about case and accents), no null guards, values read through <see cref="ValueBox"/> members so that
-/// providers emit parameters, and <c>array.Contains(x)</c> for lists (an <c>IN</c> clause). Used by the IQueryable applier (<see cref="QueryableDataList"/>); tested against
-/// EF Core and SQLite by the tests of this repository, with no EF dependency in this package.</description></item>
+/// providers emit parameters, and compile-time typed <c>array.Contains(x)</c> for lists (an <c>IN</c> clause).</description></item>
 /// </list>
 /// Dates are half-open ranges <c>[start, next)</c> computed in the request's time zone.
 /// </summary>
@@ -46,7 +45,6 @@ internal static class FilterExpressions
     private static readonly MethodInfo FoldStartsWith = typeof(TextFold).GetMethod(nameof(TextFold.StartsWith))!;
     private static readonly MethodInfo FoldEndsWith = typeof(TextFold).GetMethod(nameof(TextFold.EndsWith))!;
     private static readonly MethodInfo IndexOf = typeof(CompareInfo).GetMethod(nameof(CompareInfo.IndexOf), [typeof(string), typeof(string), typeof(CompareOptions)])!;
-    private static readonly MethodInfo ContainsDefinition = ((Func<IEnumerable<int>, int, bool>)Enumerable.Contains).Method.GetGenericMethodDefinition();
 
     /// <summary>
     /// The predicate for the search and the filter tree, or <see langword="null"/> when nothing restricts the rows. Query-only rules, unknown keys,
@@ -114,7 +112,7 @@ internal static class FilterExpressions
         Expression PerValue(Expression v) => filter.Kind switch
         {
             FilterKind.Text => TextRule(v, positive, (FilterValue.Text)rule.Value!, inMemory),
-            FilterKind.Option => OptionRule(v, accessor, rule.Value!, inMemory),
+            FilterKind.Option => OptionRule(v, accessor, field.QueryAdapter, rule.Value!, inMemory),
             FilterKind.Boolean => BoolRule(v, (FilterValue.Boolean)rule.Value!),
             FilterKind.Number => NumberRule(v, accessor, positive, rule.Value!),
             _ => DateRule(v, accessor, positive, rule.Value!, filter.Granularity, zone, field.StoresLocalTime),
@@ -126,9 +124,27 @@ internal static class FilterExpressions
     }
 
     /// <summary>"The field is empty" is "no value is non-empty": a null or "" scalar, or a collection without any non-empty element (or a null collection).</summary>
-    internal static Expression EmptyOf(ValueSource source, ParameterExpression row, bool inMemory) => source.IsCollection
-        ? Expression.Not(source.Exists(row, inMemory, v => Expression.Not(IsEmpty(v, source.Value))))
-        : IsEmpty(source.Value.Bind(row, inMemory), source.Value);
+    internal static Expression EmptyOf(ValueSource source, ParameterExpression row, bool inMemory)
+    {
+        if (source.IsCollection)
+            return Expression.Not(source.Exists(row, inMemory, v => Expression.Not(IsEmptyLeaf(v, source.Value))));
+        return EmptyScalar(source.Value, row, inMemory);
+    }
+
+    internal static Expression EmptyScalar(FieldAccessor accessor, Expression row, bool inMemory)
+    {
+        if (accessor.UnderlyingType == typeof(string))
+        {
+            var raw = accessor.BindRaw(row);
+            var leafEmpty = Expression.OrElse(
+                Expression.Equal(raw, Expression.Constant(null, typeof(string))),
+                Expression.Equal(raw, Expression.Constant("", typeof(string))));
+            if (!inMemory) return leafEmpty;
+            var parentNull = accessor.ParentNullCheck(row);
+            return parentNull is null ? leafEmpty : Expression.OrElse(parentNull, leafEmpty);
+        }
+        return accessor.IsNullExpression(row, nullSafe: inMemory) ?? Expression.Constant(false);
+    }
 
     // ---- values as parameters
 
@@ -176,7 +192,7 @@ internal static class FilterExpressions
 
     // ---- option
 
-    private static Expression OptionRule(Expression v, FieldAccessor accessor, FilterValue value, bool inMemory)
+    private static Expression OptionRule<T>(Expression v, FieldAccessor accessor, IQueryableFieldAdapter<T> adapter, FilterValue value, bool inMemory)
     {
         var candidates = new List<object?>();
         void Add(string text)
@@ -203,45 +219,34 @@ internal static class FilterExpressions
         return candidates.Count switch
         {
             0 => Expression.Constant(false),
-            1 => Expression.Equal(v, Param(candidates[0], accessor.LiftedType)),
-            // In memory the list is a chain of equalities: no array of a type built at runtime, which NativeAOT cannot do for a type the app never names.
-            // A provider gets array.Contains(x), which it translates to IN.
-            _ when inMemory => candidates.Select(c => (Expression)Expression.Equal(v, Param(c, accessor.LiftedType))).Aggregate(Expression.OrElse),
-            _ => InList(v, accessor.LiftedType, candidates),
+            1 => Expression.Equal(v, Param(candidates[0], v.Type)),
+            // In memory the list is a chain of equalities; a provider gets a compile-time-typed array.Contains(x), which translates to IN.
+            _ when inMemory => candidates.Select(c => (Expression)Expression.Equal(v, Param(c, v.Type))).Aggregate(Expression.OrElse),
+            _ => adapter.InList(v, candidates),
         };
     }
 
     /// <summary>"The value is one of these texts" for a facet restricted to some values: the same expression as an option rule with a list, so it translates the same way.</summary>
-    internal static Expression ValuesRule(Expression v, FieldAccessor accessor, IReadOnlyList<string> values, bool inMemory) =>
-        OptionRule(v, accessor, new FilterValue.List(values), inMemory);
+    internal static Expression ValuesRule<T>(Expression v, DataListField<T> field, IReadOnlyList<string> values, bool inMemory) =>
+        OptionRule(v, field.Accessor, field.QueryAdapter, new FilterValue.List(values), inMemory);
 
     /// <summary>The decimal without trailing zeros, so that equal numbers format the same.</summary>
     internal static decimal Normalize(decimal value) => value / 1.000000000000000000000000000000000m;
 
-    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only the IQueryable applier builds this array (in memory an option list is a chain of equalities). The array and the Enumerable.Contains instantiation use the value type of a field the application declared in its own lambda. docs/platforms.md documents the applier as a CoreCLR and Mono feature; the in-memory executor is the part verified under NativeAOT.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "Same instantiation over a type of the application's own lambda, kept by that lambda.")]
-    private static Expression InList(Expression v, Type liftedType, List<object?> values)
-    {
-        var array = Array.CreateInstance(liftedType, values.Count);
-        for (var i = 0; i < values.Count; i++) array.SetValue(values[i], i);
-        var contains = ContainsDefinition.MakeGenericMethod(liftedType);
-        return Expression.Call(contains, Param(array, liftedType.MakeArrayType()), v);
-    }
-
     // ---- boolean
 
     private static Expression BoolRule(Expression v, FilterValue.Boolean value) =>
-        Expression.Equal(v, Param(value.Value, typeof(bool?)));
+        Expression.Equal(v, Param(value.Value, v.Type));
 
     // ---- number
 
     private static Expression NumberRule(Expression v, FieldAccessor accessor, FilterOperator op, FilterValue value)
     {
         if (op != FilterOperator.Between) return NumberCompare(v, accessor, op, ((FilterValue.Number)value).Value);
-        var range = (FilterValue.Range)value;
+        var range = (FilterValue.NumberRange)value;
         Expression? both = null;
-        if (range.From is FilterValue.Number from) both = And(both, NumberCompare(v, accessor, FilterOperator.Gte, from.Value));
-        if (range.To is FilterValue.Number to) both = And(both, NumberCompare(v, accessor, FilterOperator.Lte, to.Value));
+        if (range.From is { } from) both = And(both, NumberCompare(v, accessor, FilterOperator.Gte, from));
+        if (range.To is { } to) both = And(both, NumberCompare(v, accessor, FilterOperator.Lte, to));
         return both ?? Expression.Constant(true);
     }
 
@@ -251,13 +256,14 @@ internal static class FilterExpressions
         if (TextConvert.TryConvertExact(number, accessor.UnderlyingType, out var converted))
         {
             left = v;
-            right = Param(converted, accessor.LiftedType);
+            right = Param(converted, v.Type);
         }
         else
         {
-            // A fraction against an integer field: compare as decimal.
-            left = Expression.Convert(v, typeof(decimal?));
-            right = Param(number, typeof(decimal?));
+            // A fraction against an integer field: compare as decimal (lifted if the field expression is nullable).
+            var decimalType = accessor.IsLeafNullable ? typeof(decimal?) : typeof(decimal);
+            left = Expression.Convert(v, decimalType);
+            right = Param(number, decimalType);
         }
         return op switch
         {
@@ -277,32 +283,42 @@ internal static class FilterExpressions
         {
             case FilterOperator.Between:
                 {
-                    var range = (FilterValue.Range)value;
                     Expression? both = null;
-                    if (range.From is { } from) both = And(both, Expression.GreaterThanOrEqual(v, Start(accessor, from, granularity, zone, localTime)));
-                    if (range.To is { } to && Next(accessor, to, granularity, zone, localTime) is { } next) both = And(both, Expression.LessThan(v, next));
+                    switch (value)
+                    {
+                        case FilterValue.DateRange dr:
+                            if (dr.From is { } fromDay) both = And(both, Expression.GreaterThanOrEqual(v, Start(v.Type, accessor, new FilterValue.Date(fromDay), granularity, zone, localTime)));
+                            if (dr.To is { } toDay && Next(v.Type, accessor, new FilterValue.Date(toDay), granularity, zone, localTime) is { } nextDay)
+                                both = And(both, Expression.LessThan(v, nextDay));
+                            break;
+                        case FilterValue.MomentRange mr:
+                            if (mr.From is { } fromMoment) both = And(both, Expression.GreaterThanOrEqual(v, Start(v.Type, accessor, new FilterValue.Moment(fromMoment), granularity, zone, localTime)));
+                            if (mr.To is { } toMoment && Next(v.Type, accessor, new FilterValue.Moment(toMoment), granularity, zone, localTime) is { } nextMoment)
+                                both = And(both, Expression.LessThan(v, nextMoment));
+                            break;
+                    }
                     return both ?? Expression.Constant(true);
                 }
             case FilterOperator.Before:
-                return Expression.LessThan(v, Start(accessor, value, granularity, zone, localTime));
+                return Expression.LessThan(v, Start(v.Type, accessor, value, granularity, zone, localTime));
             case FilterOperator.After:
-                return Next(accessor, value, granularity, zone, localTime) is { } after ? Expression.GreaterThanOrEqual(v, after) : Expression.Constant(false);
+                return Next(v.Type, accessor, value, granularity, zone, localTime) is { } after ? Expression.GreaterThanOrEqual(v, after) : Expression.Constant(false);
             default:
                 {
-                    var atLeast = Expression.GreaterThanOrEqual(v, Start(accessor, value, granularity, zone, localTime));
-                    return Next(accessor, value, granularity, zone, localTime) is { } next ? Expression.AndAlso(atLeast, Expression.LessThan(v, next)) : atLeast;
+                    var atLeast = Expression.GreaterThanOrEqual(v, Start(v.Type, accessor, value, granularity, zone, localTime));
+                    return Next(v.Type, accessor, value, granularity, zone, localTime) is { } next ? Expression.AndAlso(atLeast, Expression.LessThan(v, next)) : atLeast;
                 }
         }
     }
 
-    private static Expression Start(FieldAccessor accessor, FilterValue value, DateGranularity granularity, TimeZoneInfo zone, bool localTime) =>
-        DateBound(accessor, DateUnit.Of(value, granularity, zone), upper: false, localTime)!;
+    private static Expression Start(Type targetType, FieldAccessor accessor, FilterValue value, DateGranularity granularity, TimeZoneInfo zone, bool localTime) =>
+        DateBound(targetType, accessor, DateUnit.Of(value, granularity, zone), upper: false, localTime)!;
 
     /// <summary>The exclusive end of the unit, or <see langword="null"/> when the unit reaches the end of time (nothing is after it).</summary>
-    private static Expression? Next(FieldAccessor accessor, FilterValue value, DateGranularity granularity, TimeZoneInfo zone, bool localTime) =>
-        DateBound(accessor, DateUnit.Of(value, granularity, zone), upper: true, localTime);
+    private static Expression? Next(Type targetType, FieldAccessor accessor, FilterValue value, DateGranularity granularity, TimeZoneInfo zone, bool localTime) =>
+        DateBound(targetType, accessor, DateUnit.Of(value, granularity, zone), upper: true, localTime);
 
-    private static Expression? DateBound(FieldAccessor accessor, DateUnit unit, bool upper, bool localTime)
+    private static Expression? DateBound(Type targetType, FieldAccessor accessor, DateUnit unit, bool upper, bool localTime)
     {
         var type = accessor.UnderlyingType;
         object? bound;
@@ -326,17 +342,23 @@ internal static class FilterExpressions
                 bound = type == typeof(DateTime) ? (object)instant.UtcDateTime : instant;
             }
         }
-        return Param(bound, accessor.LiftedType);
+        return Param(bound, targetType);
     }
 
     // ---- shared
 
-    internal static Expression IsEmpty(Expression v, FieldAccessor accessor) =>
-        accessor.UnderlyingType == typeof(string)
-            ? Expression.OrElse(
+    internal static Expression IsEmptyLeaf(Expression v, FieldAccessor accessor)
+    {
+        if (accessor.UnderlyingType == typeof(string))
+        {
+            return Expression.OrElse(
                 Expression.Equal(v, Expression.Constant(null, typeof(string))),
-                Expression.Equal(v, Expression.Constant("", typeof(string))))
-            : Expression.Equal(v, Expression.Constant(null, v.Type));
+                Expression.Equal(v, Expression.Constant("", typeof(string))));
+        }
+        if (accessor.IsLeafNullable)
+            return Expression.Equal(v, Expression.Constant(null, v.Type));
+        return Expression.Constant(false);
+    }
 
     internal static Expression? And(Expression? a, Expression? b) =>
         a is null ? b : b is null ? a : Expression.AndAlso(a, b);

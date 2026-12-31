@@ -32,7 +32,7 @@ public sealed class PerformanceAndStressTests
             [new DataListSort("price", Descending: true)],
             DataListFilterGroup.And(
                 new FilterRule("active", FilterOperator.Is, new FilterValue.Boolean(true)),
-                new FilterRule("price", FilterOperator.Between, new FilterValue.Range(new FilterValue.Number(1000m), new FilterValue.Number(4000m)))),
+                new FilterRule("price", FilterOperator.Between, new FilterValue.NumberRange(1000m, 4000m))),
             facets: [new DataListFacetRequest("category", Mode: FacetMode.ExcludeSelf)]);
 
         // The first run compiles the predicates and the accessors: time only the warm pages, so a loaded machine
