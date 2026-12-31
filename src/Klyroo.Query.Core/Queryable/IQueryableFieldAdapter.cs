@@ -181,6 +181,24 @@ internal static class QueryableFieldAdapter
         return Expression.Call(EnumerableContains<TValue>.Method, arrayExpr, operand);
     }
 
+    private static readonly PropertyInfo BucketValue = typeof(DataListFacetBucket).GetProperty(
+        nameof(DataListFacetBucket.Value), BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!;
+
+    private static readonly PropertyInfo BucketCount = typeof(DataListFacetBucket).GetProperty(nameof(DataListFacetBucket.Count))!;
+
+    // Written by hand: the compiler lowers `new DataListFacetBucket { ... }` in a lambda to Expression.Bind(MethodInfo), which trimming cannot follow (IL2026).
+    private static Expression<Func<IGrouping<TKey, TRow>, DataListFacetBucket>> ToBucket<TKey, TRow>(Expression<Func<IGrouping<TKey, TRow>, int>> count)
+    {
+        var group = count.Parameters[0];
+        var keyMember = ((MemberExpression)((Expression<Func<IGrouping<TKey, TRow>, TKey>>)(g => g.Key)).Body).Member;
+        return Expression.Lambda<Func<IGrouping<TKey, TRow>, DataListFacetBucket>>(
+            Expression.MemberInit(
+                Expression.New(typeof(DataListFacetBucket)),
+                Expression.Bind(BucketValue, Expression.Convert(Expression.MakeMemberAccess(group, keyMember), typeof(object))),
+                Expression.Bind(BucketCount, count.Body)),
+            group);
+    }
+
     private static class EnumerableContains<TValue>
     {
         public static readonly MethodInfo Method = ((Func<IEnumerable<TValue>, TValue, bool>)Enumerable.Contains).Method;
@@ -212,7 +230,7 @@ internal static class QueryableFieldAdapter
             var grouped = filtered.GroupBy(Expression.Lambda<Func<T, TValue>>(keyBody, rowParam));
             var ranked = grouped.OrderByDescending(g => g.Count()).ThenBy(g => g.Key);
             var capped = QueryableBuilder.Take(ranked, maxBuckets + 1);
-            return capped.Select(g => new DataListFacetBucket { Value = (object?)g.Key, Count = g.Count() });
+            return capped.Select(ToBucket<TValue, T>(g => g.Count()));
         }
 
         public IQueryable<DataListFacetBucket> CollectionBuckets(
@@ -292,11 +310,7 @@ internal static class QueryableFieldAdapter
                 .OrderByDescending(g => g.Select(r => r.Row).Distinct().Count())
                 .ThenBy(g => g.Key);
             var capped = QueryableBuilder.Take(ranked, maxBuckets + 1);
-            return capped.Select(g => new DataListFacetBucket
-            {
-                Value = (object?)g.Key,
-                Count = g.Select(r => r.Row).Distinct().Count(),
-            });
+            return capped.Select(ToBucket<TValue?, FacetPair<TKey, TValue>>(g => g.Select(r => r.Row).Distinct().Count()));
         }
     }
 }
