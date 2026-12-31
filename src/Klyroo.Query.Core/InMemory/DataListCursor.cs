@@ -6,36 +6,50 @@ using System.Text.Json.Serialization;
 namespace Klyroo.Query;
 
 /// <summary>
-/// The cursor of the in-memory executor: URL-safe base64 of a JSON array <c>[version, sortSignature, rowKey, sortValue...]</c> describing the last
-/// row of the page. The next page is every row that sorts strictly after that tuple, so it survives rows being added or removed in between.
-/// It is opaque but not signed: it carries no secret and no permission, and filters and authorization are applied again to every request, so
-/// editing a cursor can only move the position inside the caller's own result. A cursor that does not decode, or that was made for another sort,
-/// ends the walk: the executors return an empty page and no next cursor.
+/// The cursor of the in-memory and IQueryable executors: by default, URL-safe base64 of a JSON array
+/// <c>[version, sortSignature, rowKey, sortValue...]</c> describing the boundary row of the page. When a schema registers an
+/// <see cref="IDataListCursorCodec"/>, the raw UTF-8 JSON bytes are passed through that codec (for example HMAC signing or encryption).
+/// A cursor that does not decode, or that was made for another sort, ends the walk: the executors return an empty page and no next cursor.
 /// </summary>
 internal static class DataListCursor
 {
     private const string Version = "1";
     private const int MaxLength = 4096;
 
-    public static string Encode(string signature, string rowKey, IReadOnlyList<string?> values)
+    public static string Encode(string signature, string rowKey, IReadOnlyList<string?> values, IDataListCursorCodec? codec = null)
     {
         var parts = new string?[3 + values.Count];
         parts[0] = Version;
         parts[1] = signature;
         parts[2] = rowKey;
         for (var i = 0; i < values.Count; i++) parts[3 + i] = values[i];
-        return Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(parts, CursorJsonContext.Default.StringArray));
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(parts, CursorJsonContext.Default.StringArray);
+        return codec is null ? Base64Url.EncodeToString(bytes) : codec.Encode(bytes);
     }
 
-    public static bool TryDecode(string cursor, string signature, int valueCount, out string rowKey, out string?[] values)
+    public static bool TryDecode(
+        string cursor,
+        string signature,
+        int valueCount,
+        out string rowKey,
+        out string?[] values,
+        IDataListCursorCodec? codec = null)
     {
         rowKey = "";
         values = [];
         if (string.IsNullOrEmpty(cursor) || cursor.Length > MaxLength) return false;
         try
         {
-            var bytes = Base64Url.DecodeFromChars(cursor);
-            var parts = JsonSerializer.Deserialize(Encoding.UTF8.GetString(bytes), CursorJsonContext.Default.StringArray);
+            byte[] bytes;
+            if (codec is null)
+            {
+                bytes = Base64Url.DecodeFromChars(cursor);
+            }
+            else if (!codec.TryDecode(cursor, out bytes) || bytes is null)
+            {
+                return false;
+            }
+            var parts = JsonSerializer.Deserialize(bytes, CursorJsonContext.Default.StringArray);
             if (parts is null || parts.Length != 3 + valueCount || parts[0] != Version || parts[1] != signature || parts[2] is null) return false;
             rowKey = parts[2]!;
             values = parts[3..];

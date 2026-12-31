@@ -54,17 +54,21 @@ internal sealed class ValueSource
     }
 
     /// <summary>
-    /// The condition "some value satisfies <paramref name="perValue"/>": for a scalar source the condition on the value, for a collection
-    /// <c>collection != null &amp;&amp; collection.Any(x =&gt; condition(x.value))</c> (without the null check when <paramref name="nullSafe"/> is false).
+    /// The condition "some value satisfies <paramref name="perValue"/>": for a scalar source the condition on the value (guarded against null intermediate hops
+    /// when <paramref name="nullSafe"/> is true), for a collection <c>collection != null &amp;&amp; collection.Any(x =&gt; condition(x.value))</c> (without the null check when <paramref name="nullSafe"/> is false).
     /// </summary>
     public Expression Exists(Expression row, bool nullSafe, Func<Expression, Expression> perValue)
     {
-        if (Collection is null) return perValue(Value.Bind(row, nullSafe));
+        if (Collection is null) return Value.GuardPredicate(row, nullSafe, perValue);
         var x = Expression.Parameter(ElementType!, "x");
-        var any = _any!(Collection.Bind(row, nullSafe), perValue(Value.Bind(x, nullSafe)), x);
+        var elemCondition = Value.GuardPredicate(x, nullSafe, perValue);
+        var rawCollection = Collection.BindRaw(row);
+        var any = _any!(rawCollection, elemCondition, x);
         if (!nullSafe) return any;
-        var collection = Collection.Bind(row, nullSafe);
-        return Expression.AndAlso(Expression.NotEqual(collection, Expression.Constant(null, collection.Type)), any);
+        var parentNotNull = Collection.ParentNotNullCheck(row);
+        var collectionNotNull = Expression.NotEqual(rawCollection, Expression.Constant(null, rawCollection.Type));
+        var guard = parentNotNull is null ? collectionNotNull : Expression.AndAlso(parentNotNull, collectionNotNull);
+        return Expression.AndAlso(guard, any);
     }
 
     /// <summary>The values of a row, boxed, null-safe: one for a scalar source, one per element for a collection (none for a null collection).</summary>
@@ -73,14 +77,13 @@ internal sealed class ValueSource
         var p = Expression.Parameter(typeof(TRow), "e");
         if (Collection is null)
         {
-            var single = Expression.Lambda<Func<TRow, object?>>(Expression.Convert(Value.Bind(p, true), typeof(object)), p).Compile();
+            var single = Expression.Lambda<Func<TRow, object?>>(Value.BindBoxed(p, nullSafe: true), p).Compile();
             return row => [single(row)];
         }
-        var bound = Collection.Bind(p, true);
-        var sequence = Expression.Lambda<Func<TRow, IEnumerable?>>(Expression.Convert(bound, typeof(IEnumerable)), p).Compile();
+        var sequence = Expression.Lambda<Func<TRow, IEnumerable?>>(Expression.Convert(Collection.BindBoxed(p, nullSafe: true), typeof(IEnumerable)), p).Compile();
         var o = Expression.Parameter(typeof(object), "o");
         var element = Expression.Lambda<Func<object?, object?>>(
-            Expression.Convert(Value.Bind(Expression.Convert(o, ElementType!), true), typeof(object)), o).Compile();
+            Value.BindBoxed(Expression.Convert(o, ElementType!), nullSafe: true), o).Compile();
         return row => Enumerate(sequence(row), element);
     }
 

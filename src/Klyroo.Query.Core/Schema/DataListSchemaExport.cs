@@ -68,7 +68,7 @@ public static class DataListSchemaExport
     /// URL form adds tokens to the value (<c>,~</c> includes empty rows, <c>from..to</c> is a range).
     /// </summary>
     /// <param name="schema">The schema to describe.</param>
-    /// <param name="prefix">The key prefix of the list, as given to <see cref="DataListStateQuery.ToQuery"/>, or <see langword="null"/>.</param>
+    /// <param name="prefix">The key prefix of the list, as given to <see cref="DataListStateQuery.ToQuery(DataListState, DataListSchema, string?)"/>, or <see langword="null"/>.</param>
     /// <returns>A new JSON array of parameter objects; the caller owns it.</returns>
     public static JsonArray ToOpenApiParameters(this DataListSchema schema, string? prefix = null)
     {

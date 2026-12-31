@@ -39,10 +39,12 @@ var filtered = schema.ExecuteInMemory(data, new DataListRequest(
     [new DataListSort("due")],
     DataListFilterGroup.And(
         new FilterRule("status", FilterOperator.IsAnyOf, new FilterValue.List(["Open", "Pending"])),
+        new FilterRule("score", FilterOperator.Between, new FilterValue.NumberRange(10, 30)),
         new FilterRule("due", FilterOperator.After, new FilterValue.Date(new DateOnly(2025, 12, 31))),
         new FilterRule("opens", FilterOperator.IsNot, new FilterValue.Text("14:30:15"))),
     facets: [new DataListFacetRequest("status"), new DataListFacetRequest("opens")]));
 Check("enum, date and time filters", "Alpha,Gamma", string.Join(',', filtered.Items.Select(i => i.Name)));
+Check("row accessor format", "Alpha", schema.Rows.FormatField(filtered.Items[0], "name") ?? "");
 Check("enum facet", "Open=2", string.Join(',', filtered.Facets![0].Options.Select(o => $"{o.Value}={o.Count}")));
 Check("time facet", "09:00=1,14:30:45=1", string.Join(',', filtered.Facets[1].Options.OrderBy(o => o.Value, StringComparer.Ordinal).Select(o => $"{o.Value}={o.Count}")));
 
@@ -95,6 +97,21 @@ Check("backward state through JSON", true, JsonSerializer.Deserialize(JsonSerial
 var request = state.ToRequest(facets: [new DataListFacetRequest("status")]);
 var json = JsonSerializer.Serialize(request, DataListJsonContext.Default.DataListRequest);
 Check("request through JSON", true, JsonSerializer.Deserialize(json, DataListJsonContext.Default.DataListRequest) == request);
+
+var orState = new DataListState
+{
+    FilterGroup = DataListFilterGroup.Or(
+        new FilterRule("status", FilterOperator.Is, new FilterValue.Text("Open")),
+        new FilterRule("score", FilterOperator.Between, new FilterValue.NumberRange(30, 40))),
+    PageSize = schema.DefaultPageSize,
+};
+var treeOpts = new DataListQueryOptions { EncodeFilterGroups = true };
+var orUrl = DataListStateQuery.ToQuery(orState, schema, treeOpts);
+var orRead = DataListStateQuery.FromQuery(orUrl.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)), schema, treeOpts);
+Check("OR state through compact URL", true, orRead == orState);
+
+var summary = DataListSummaryEntry.FromNumber(100m);
+Check("summary through JSON", true, JsonSerializer.Deserialize(JsonSerializer.Serialize(summary, DataListJsonContext.Default.DataListSummaryEntry), DataListJsonContext.Default.DataListSummaryEntry) == summary);
 
 return failures == 0 ? 0 : 1;
 

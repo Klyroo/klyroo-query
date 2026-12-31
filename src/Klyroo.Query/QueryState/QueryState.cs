@@ -1,6 +1,6 @@
-using Klyroo.Query;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Klyroo.Query;
 
@@ -58,6 +58,7 @@ public sealed class QueryState : IDisposable
     private bool _pendingPush;
     private bool _flushScheduled;
     private bool _claimCheckScheduled;
+    private readonly bool _alwaysInteractive;
     private bool? _interactive;
     private bool _disposed;
 
@@ -70,10 +71,19 @@ public sealed class QueryState : IDisposable
     internal TimeSpan RollbackDelay { get; init; } = TimeSpan.FromSeconds(3);
 
     /// <summary>Creates the service. <c>AddKlyrooQuery</c> registers it scoped; create it yourself only in a test.</summary>
-    public QueryState(NavigationManager navigation)
+    public QueryState(NavigationManager navigation) : this(navigation, options: null) { }
+
+    /// <summary>Creates the service with optional <see cref="KlyrooQueryOptions"/> (for example <see cref="KlyrooQueryOptions.AlwaysInteractive"/>).</summary>
+    [ActivatorUtilitiesConstructor]
+    public QueryState(NavigationManager navigation, KlyrooQueryOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(navigation);
         _navigation = navigation;
+        if (options?.AlwaysInteractive == true)
+        {
+            _alwaysInteractive = true;
+            _interactive = true;
+        }
         _navigation.LocationChanged += OnLocationChanged;
     }
 
@@ -85,7 +95,7 @@ public sealed class QueryState : IDisposable
     public void UseRenderer(RendererInfo renderer)
     {
         ArgumentNullException.ThrowIfNull(renderer);
-        _interactive = renderer.IsInteractive;
+        if (!_alwaysInteractive) _interactive = renderer.IsInteractive;
     }
 
     /// <summary>True when writes can navigate, false when the renderer is known not to be interactive, null when nothing said so yet (<see cref="UseRenderer"/>).</summary>
@@ -333,6 +343,30 @@ public sealed class QueryState : IDisposable
     {
         UseRenderer(renderer);
         return new(this, defaultValue, owner, prefix, history);
+    }
+
+    /// <summary>
+    /// Binds a <see cref="DataListState"/> to the URL query string using <paramref name="schema"/> and <see cref="DataListStateQuery"/>.
+    /// Claims <paramref name="prefix"/>, tracks changes, writes batched diffs, and generates static-rendering links. See <see cref="QueryDataListState"/>.
+    /// </summary>
+    /// <param name="schema">The schema describing defaults, filter kinds and sortable fields.</param>
+    /// <param name="owner">A name for the owning component, used in conflict diagnostics.</param>
+    /// <param name="renderer">The <c>RendererInfo</c> of the component: nothing is written unless it is interactive (or <see cref="KlyrooQueryOptions.AlwaysInteractive"/> is enabled).</param>
+    /// <param name="prefix">An optional key prefix (<c>users</c> gives <c>users.q</c>, <c>users.p</c>, etc.), or <see langword="null"/> for unprefixed keys.</param>
+    /// <param name="history">The default history mode for state updates.</param>
+    /// <param name="options">Optional URL encoding options (for example compact OR-group encoding or a custom <see cref="IDataListUrlCodec"/>).</param>
+    /// <param name="timeZone">The IANA id of the user's time zone for parsing local date-time filter values, or <see langword="null"/> for UTC.</param>
+    public QueryDataListState BindDataList(
+        DataListSchema schema,
+        string owner,
+        RendererInfo renderer,
+        string? prefix = null,
+        QueryHistory history = QueryHistory.Replace,
+        DataListQueryOptions? options = null,
+        string? timeZone = null)
+    {
+        UseRenderer(renderer);
+        return new(this, schema, owner, prefix, history, options, timeZone);
     }
 
     /// <summary>Stops following the URL. The scope does it at its end.</summary>

@@ -45,7 +45,9 @@ internal static class FilterRuleText
         FilterValue.Boolean b => b.Value ? "true" : "false",
         FilterValue.Date d => d.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         FilterValue.Moment m => m.Value.ToString("O", CultureInfo.InvariantCulture),
-        FilterValue.Range r => FormatScalar(r.From) + ".." + FormatScalar(r.To),
+        FilterValue.NumberRange nr => (nr.From?.ToString(CultureInfo.InvariantCulture) ?? "") + ".." + (nr.To?.ToString(CultureInfo.InvariantCulture) ?? ""),
+        FilterValue.DateRange dr => (dr.From?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "") + ".." + (dr.To?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? ""),
+        FilterValue.MomentRange mr => (mr.From?.ToString("O", CultureInfo.InvariantCulture) ?? "") + ".." + (mr.To?.ToString("O", CultureInfo.InvariantCulture) ?? ""),
         _ => "",
     };
 
@@ -74,8 +76,8 @@ internal static class FilterRuleText
             FilterKind.Text => ParseText(payload),
             FilterKind.Option => ParseOption(op, payload),
             FilterKind.Boolean => payload is [var b] && bool.TryParse(b, out var flag) ? new FilterValue.Boolean(flag) : null,
-            FilterKind.Number => op == FilterOperator.Between ? ParseRange(payload, ParseNumber) : payload is [var n] ? ParseNumber(n) : null,
-            _ => op == FilterOperator.Between ? ParseRange(payload, t => ParseDate(t, zone, filter.Granularity)) : payload is [var d] ? ParseDate(d, zone, filter.Granularity) : null,
+            FilterKind.Number => op == FilterOperator.Between ? ParseNumberRange(payload) : payload is [var n] ? ParseNumber(n) : null,
+            _ => op == FilterOperator.Between ? ParseDateRange(payload, zone, filter.Granularity) : payload is [var d] ? ParseDate(d, zone, filter.Granularity) : null,
         };
         if (value is null) return null;
 
@@ -95,7 +97,28 @@ internal static class FilterRuleText
         return op == FilterOperator.Is && items.Count == 1 ? new FilterValue.Text(items[0]) : new FilterValue.List(items);
     }
 
-    private static FilterValue? ParseRange(List<string> payload, Func<string, FilterValue?> parse)
+    private static FilterValue? ParseNumberRange(List<string> payload)
+    {
+        var text = string.Join(',', payload);
+        var split = text.IndexOf("..", StringComparison.Ordinal);
+        if (split < 0) return null;
+        var left = text[..split];
+        var right = text[(split + 2)..];
+        decimal? from = null, to = null;
+        if (left.Length > 0)
+        {
+            if (!decimal.TryParse(left, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)) return null;
+            from = parsed;
+        }
+        if (right.Length > 0)
+        {
+            if (!decimal.TryParse(right, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)) return null;
+            to = parsed;
+        }
+        return from is null && to is null ? null : new FilterValue.NumberRange(from, to);
+    }
+
+    private static FilterValue? ParseDateRange(List<string> payload, TimeZoneInfo? zone, DateGranularity granularity)
     {
         var text = string.Join(',', payload);
         var split = text.IndexOf("..", StringComparison.Ordinal);
@@ -103,9 +126,28 @@ internal static class FilterRuleText
         var left = text[..split];
         var right = text[(split + 2)..];
         FilterValue? from = null, to = null;
-        if (left.Length > 0 && (from = parse(left)) is null) return null;
-        if (right.Length > 0 && (to = parse(right)) is null) return null;
-        return from is null && to is null ? null : new FilterValue.Range(from, to);
+        if (left.Length > 0 && (from = ParseDate(left, zone, granularity)) is null) return null;
+        if (right.Length > 0 && (to = ParseDate(right, zone, granularity)) is null) return null;
+        if (from is null && to is null) return null;
+
+        if ((from is null or FilterValue.Date) && (to is null or FilterValue.Date))
+            return new FilterValue.DateRange((from as FilterValue.Date)?.Value, (to as FilterValue.Date)?.Value);
+
+        // At least one side is a Moment: promote any Date bound into the request's time zone so mixed URLs still parse cleanly.
+        var tz = zone ?? TimeZoneInfo.Utc;
+        DateTimeOffset? fromMoment = from switch
+        {
+            FilterValue.Moment m => m.Value,
+            FilterValue.Date d => LocalInstants.At(d.Value, TimeOnly.MinValue, tz),
+            _ => null,
+        };
+        DateTimeOffset? toMoment = to switch
+        {
+            FilterValue.Moment m => m.Value,
+            FilterValue.Date d => LocalInstants.At(d.Value, new TimeOnly(23, 59, 59), tz),
+            _ => null,
+        };
+        return new FilterValue.MomentRange(fromMoment, toMoment);
     }
 
     private static FilterValue? ParseNumber(string text) =>

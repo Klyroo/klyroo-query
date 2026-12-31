@@ -1,6 +1,49 @@
 using System.Globalization;
+using System.Text;
 
 namespace Klyroo.Query;
+
+/// <summary>
+/// Encodes and decodes a <see cref="DataListState"/> to and from URL query key-value pairs.
+/// Supply a custom implementation via <see cref="DataListQueryOptions.Codec"/> to customize URL representation.
+/// </summary>
+public interface IDataListUrlCodec
+{
+    /// <summary>Writes the query keys of <paramref name="state"/> that differ from <paramref name="schema"/> defaults.</summary>
+    IReadOnlyDictionary<string, string> ToQuery(DataListState state, DataListSchema schema, string? prefix = null);
+
+    /// <summary>Reads a <see cref="DataListState"/> from query pairs, falling back to <paramref name="schema"/> defaults for invalid or absent keys.</summary>
+    DataListState FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix = null, string? timeZone = null);
+}
+
+/// <summary>Options controlling how <see cref="DataListStateQuery"/> encodes and decodes URL query parameters.</summary>
+public sealed record DataListQueryOptions
+{
+    private readonly string _filterTreeKey = "fg";
+
+    /// <summary>The default options: clean flat <c>f.&lt;key&gt;</c> rules without compact filter-group tree encoding.</summary>
+    public static DataListQueryOptions Default { get; } = new();
+
+    /// <summary>
+    /// When <see langword="true"/>, non-flat filter trees (OR groups or nested <see cref="DataListFilterGroup"/>s) are encoded compactly under
+    /// <see cref="FilterTreeKey"/> (default <c>fg</c>), while flat AND rule lists continue to use clean <c>f.&lt;key&gt;=...</c> query parameters.
+    /// </summary>
+    public bool EncodeFilterGroups { get; init; }
+
+    /// <summary>The query parameter name used for compact filter-group trees when <see cref="EncodeFilterGroups"/> is <see langword="true"/>. Defaults to <c>fg</c>.</summary>
+    public string FilterTreeKey
+    {
+        get => _filterTreeKey;
+        init
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(value);
+            _filterTreeKey = value;
+        }
+    }
+
+    /// <summary>An optional custom URL codec. When set, <see cref="DataListStateQuery"/> delegates encoding and decoding to it.</summary>
+    public IDataListUrlCodec? Codec { get; init; }
+}
 
 /// <summary>
 /// Converts a <see cref="DataListState"/> to and from URL query keys, as plain functions (no Blazor, no <c>NavigationManager</c>), under an
@@ -15,28 +58,86 @@ namespace Klyroo.Query;
 /// <item><term><c>s</c></term><description>the sort, <c>name|-age</c> (a leading <c>-</c> is descending); present and empty means "no sort"</description></item>
 /// <item><term><c>f.&lt;key&gt;</c></term><description>a filter rule with the default operator of its kind</description></item>
 /// <item><term><c>f.&lt;key&gt;.&lt;op&gt;</c></term><description>a filter rule with another operator (<c>contains is isAnyOf isNot gt gte lt lte between before after isEmpty isNotEmpty startsWith endsWith</c>)</description></item>
+/// <item><term><c>fg</c></term><description>optional compact OR/nested filter group tree when <see cref="DataListQueryOptions.EncodeFilterGroups"/> is enabled</description></item>
 /// <item><term><c>c</c></term><description>the cursor</description></item>
 /// <item><term><c>cb</c></term><description>paging backward, the cursor the page ends before (<see cref="DataListState.Before"/>)</description></item>
 /// <item><term><c>l</c></term><description><c>table</c> or <c>grid</c></description></item>
 /// </list>
-/// A filter value is a comma-separated list; <c>,</c> <c>~</c> and <c>%</c> in a value are escaped as <c>%2C</c> <c>%7E</c> <c>%25</c>; a bare
-/// <c>~</c> token means "include empty rows"; a range is <c>from..to</c>. Values equal to the schema's <see cref="DataListSchema.DefaultState"/> are
-/// omitted. A default filter rule that the user removed is written as its key with an empty value. The state keeps one rule per key; with two, the
-/// default rule of that key is not restored. A filter key that is repeated (<c>f.status=Paid&amp;f.status=Draft</c>, what a form with a checkbox per option sends) is read as one value: an option filter takes all of them,
-/// another kind keeps the first one that is not blank, plus a repeat that is exactly <c>~</c> (include empty rows); the address the app writes is always one comma list. A range may also be written as two keys, <c>f.&lt;key&gt;.from</c> and <c>f.&lt;key&gt;.to</c> (what a GET form can send): they read as <c>f.&lt;key&gt;.between</c>, and a state is always written back with the latter. Operators are matched ignoring case. A filter key may contain dots: the whole text after <c>f.</c> is tried
-/// as a key first, then the part before the last dot as a key and the part after as an operator.
 /// </remarks>
 public static class DataListStateQuery
 {
+    /// <summary>The default built-in URL codec using <see cref="DataListQueryOptions.Default"/>.</summary>
+    public static IDataListUrlCodec DefaultCodec { get; } = new BuiltInUrlCodec(DataListQueryOptions.Default);
+
+    /// <summary>Creates an <see cref="IDataListUrlCodec"/> configured with <paramref name="options"/>.</summary>
+    public static IDataListUrlCodec CreateCodec(DataListQueryOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.Codec ?? new BuiltInUrlCodec(options);
+    }
+
     /// <summary>Writes the keys of a state that differ from the defaults. Rules the schema does not accept are left out, so the result always reads back.</summary>
     /// <param name="state">The state.</param>
     /// <param name="schema">The schema giving the defaults, the filter kinds and the sortable keys.</param>
     /// <param name="prefix">An optional key prefix for pages with several data lists.</param>
     /// <returns>Raw (not URL-encoded) keys and values, in a stable order.</returns>
-    public static IReadOnlyDictionary<string, string> ToQuery(DataListState state, DataListSchema schema, string? prefix = null)
+    public static IReadOnlyDictionary<string, string> ToQuery(DataListState state, DataListSchema schema, string? prefix = null) =>
+        ToQuery(state, schema, DataListQueryOptions.Default, prefix);
+
+    /// <summary>Writes the keys of a state using <paramref name="options"/> (including optional compact OR-group encoding or a custom <see cref="IDataListUrlCodec"/>).</summary>
+    /// <param name="state">The state.</param>
+    /// <param name="schema">The schema giving the defaults, the filter kinds and the sortable keys.</param>
+    /// <param name="options">URL encoding options.</param>
+    /// <param name="prefix">An optional key prefix for pages with several data lists.</param>
+    public static IReadOnlyDictionary<string, string> ToQuery(DataListState state, DataListSchema schema, DataListQueryOptions options, string? prefix = null)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Codec is { } codec) return codec.ToQuery(state, schema, prefix);
+        return ToQueryCore(state, schema, options, prefix);
+    }
+
+    /// <summary>
+    /// Reads a state from query keys. Starts from the schema defaults, so an empty query gives <see cref="DataListSchema.DefaultState"/>. Never throws on bad input.
+    /// </summary>
+    public static DataListState FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix = null) =>
+        FromQuery(query, schema, DataListQueryOptions.Default, prefix, null);
+
+    /// <summary>
+    /// <see cref="FromQuery(IEnumerable{KeyValuePair{string, string?}}, DataListSchema, string?)"/> for a request that has a time zone.
+    /// </summary>
+    public static DataListState FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix, string? timeZone) =>
+        FromQuery(query, schema, DataListQueryOptions.Default, prefix, timeZone);
+
+    /// <summary>
+    /// Reads a state from query keys using <paramref name="options"/> (including optional compact OR-group decoding or a custom <see cref="IDataListUrlCodec"/>).
+    /// </summary>
+    public static DataListState FromQuery(
+        IEnumerable<KeyValuePair<string, string?>> query,
+        DataListSchema schema,
+        DataListQueryOptions options,
+        string? prefix = null,
+        string? timeZone = null)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Codec is { } codec) return codec.FromQuery(query, schema, prefix, timeZone);
+        return FromQueryCore(query, schema, options, prefix, timeZone);
+    }
+
+    private sealed class BuiltInUrlCodec(DataListQueryOptions options) : IDataListUrlCodec
+    {
+        public IReadOnlyDictionary<string, string> ToQuery(DataListState state, DataListSchema schema, string? prefix = null) =>
+            ToQueryCore(state, schema, options, prefix);
+
+        public DataListState FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix = null, string? timeZone = null) =>
+            FromQueryCore(query, schema, options, prefix, timeZone);
+    }
+
+    private static IReadOnlyDictionary<string, string> ToQueryCore(DataListState state, DataListSchema schema, DataListQueryOptions options, string? prefix)
+    {
         var defaults = schema.DefaultState;
         var query = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -55,7 +156,20 @@ public static class DataListStateQuery
         if (!SequenceEquality.Equal(sort, defaults.Sort))
             query[Key(prefix, "s")] = string.Join('|', sort.Select(s => s.Descending ? "-" + s.Key : s.Key));
 
-        WriteFilters(state, schema, prefix, query);
+        var effective = state.EffectiveFilter;
+        if (options.EncodeFilterGroups && NeedsTreeEncoding(effective, schema))
+        {
+            var budget = schema.MaxFilterRules;
+            var cleaned = CleanGroup(effective, schema, ref budget, 0);
+            if (cleaned.Children.Count > 0 && cleaned != defaults.EffectiveFilter)
+                query[Key(prefix, options.FilterTreeKey)] = FormatGroup(cleaned, schema);
+            else if (cleaned.Children.Count == 0 && defaults.Filters.Count > 0)
+                WriteFlatFilters([], schema, prefix, query);
+        }
+        else
+        {
+            WriteFlatFilters(state.Filters, schema, prefix, query);
+        }
 
         if (!string.IsNullOrEmpty(state.Cursor)) query[Key(prefix, "c")] = state.Cursor;
         if (!string.IsNullOrEmpty(state.Before)) query[Key(prefix, "cb")] = state.Before;
@@ -63,29 +177,13 @@ public static class DataListStateQuery
         return query;
     }
 
-    /// <summary>
-    /// Reads a state from query keys. Starts from the schema defaults, so an empty query gives <see cref="DataListSchema.DefaultState"/>. Never throws on
-    /// bad input: unknown filter keys, operators the filter does not allow, values that do not parse, unknown or repeated sort keys and an unknown layout
-    /// are dropped (the default applies); the page is clamped to 1..<see cref="DataListState.MaxPage"/> and the page size to 1..<see cref="DataListSchema.MaxPageSize"/>.
-    /// </summary>
-    /// <param name="query">The decoded key and value pairs; when a key repeats, the first one counts, except that the repeats of a filter key are merged (see the remarks). Null values are ignored.</param>
-    /// <param name="schema">The schema giving the defaults, the filter kinds and the sortable keys.</param>
-    /// <param name="prefix">The key prefix given to <see cref="ToQuery"/>.</param>
-    public static DataListState FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix = null) =>
-        FromQuery(query, schema, prefix, null);
-
-    /// <summary>
-    /// <see cref="FromQuery(IEnumerable{KeyValuePair{string, string?}}, DataListSchema, string?)"/> for a request that has a time zone: a date-time in a filter value without an offset (<c>2026-11-05T14:00</c>, what the
-    /// <c>datetime-local</c> field of a static form posts) is the wall clock of that zone, not UTC. A date (<c>2026-11-05</c>) and a value with an offset do not depend on it.
-    /// </summary>
-    /// <param name="query">The decoded key and value pairs; when a key repeats, the first one counts, except that the repeats of a filter key are merged (see the remarks). Null values are ignored.</param>
-    /// <param name="schema">The schema giving the defaults, the filter kinds and the sortable keys.</param>
-    /// <param name="prefix">The key prefix given to <see cref="ToQuery"/>.</param>
-    /// <param name="timeZone">The IANA id of the zone of the user; null or an unknown id means UTC.</param>
-    public static DataListState FromQuery(IEnumerable<KeyValuePair<string, string?>> query, DataListSchema schema, string? prefix, string? timeZone)
+    private static DataListState FromQueryCore(
+        IEnumerable<KeyValuePair<string, string?>> query,
+        DataListSchema schema,
+        DataListQueryOptions options,
+        string? prefix,
+        string? timeZone)
     {
-        ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(schema);
         var defaults = schema.DefaultState;
         var pairs = new Dictionary<string, string>(StringComparer.Ordinal);
         var filterNames = Key(prefix, "f.");
@@ -123,7 +221,21 @@ public static class DataListStateQuery
             sort = s.Length == 0 ? [] : parsed.Count > 0 ? parsed : defaults.Sort;
         }
 
-        var filters = ReadFilters(pairs, schema, prefix, defaults.Filters, TimeZones.Resolve(timeZone));
+        var zone = TimeZones.Resolve(timeZone);
+        DataListFilterGroup? filterGroup = null;
+        IReadOnlyList<FilterRule> filters;
+        if (options.EncodeFilterGroups
+            && pairs.TryGetValue(Key(prefix, options.FilterTreeKey), out var rawTree)
+            && !string.IsNullOrEmpty(rawTree)
+            && TryParseGroup(rawTree, schema, zone, out var parsedGroup))
+        {
+            filterGroup = parsedGroup;
+            filters = [];
+        }
+        else
+        {
+            filters = ReadFilters(pairs, schema, prefix, defaults.Filters, zone);
+        }
 
         var layout = defaults.Layout;
         if (pairs.TryGetValue(Key(prefix, "l"), out var l) && Enum.TryParse<DataListLayout>(l, ignoreCase: true, out var parsedLayout)
@@ -132,11 +244,204 @@ public static class DataListStateQuery
 
         var cursor = pairs.GetValueOrDefault(Key(prefix, "c"));
         var before = pairs.GetValueOrDefault(Key(prefix, "cb"));
-        return new DataListState(search, filters, sort, page, size, layout, string.IsNullOrEmpty(cursor) ? null : cursor) { Before = string.IsNullOrEmpty(before) ? null : before };
+        var state = new DataListState(search, filters, sort, page, size, layout, string.IsNullOrEmpty(cursor) ? null : cursor)
+        {
+            Before = string.IsNullOrEmpty(before) ? null : before,
+        };
+        return filterGroup is not null ? state with { FilterGroup = filterGroup } : state;
     }
 
-    // The value of a filter key that appears several times. An option filter takes every value (the tokens of all of them, in order); another kind keeps the first value that is not blank (the first one counts, as before)
-    // plus the include-empty token if any repeat is exactly that token, which is how a form says "this rule also matches empty rows" next to the field that holds the value.
+    // ---- compact OR-group / nested tree encoding: or(status=Open,Pending;and(age.gte=30;active=true))
+
+    private static bool NeedsTreeEncoding(DataListFilterGroup group, DataListSchema schema)
+    {
+        if (group.Children.Count == 0) return false;
+        if (group.Combinator != FilterCombinator.And) return true;
+        var seen = new HashSet<(string Key, FilterOperator Op)>();
+        foreach (var child in group.Children)
+        {
+            if (child is not FilterRule rule) return true;
+            if (!schema.TryGetFilter(rule.Key, out var filter) || !filter.IsValid(rule)) continue;
+            if (!seen.Add((rule.Key, rule.Operator))) return true;
+        }
+        return false;
+    }
+
+    private static DataListFilterGroup CleanGroup(DataListFilterGroup group, DataListSchema schema, ref int budget, int depth)
+    {
+        var children = new List<DataListFilterNode>();
+        foreach (var child in group.Children)
+        {
+            switch (child)
+            {
+                case FilterRule rule when budget > 0 && schema.TryGetFilter(rule.Key, out var filter) && filter.IsValid(rule):
+                    var normalized = rule.Operator is FilterOperator.IsEmpty or FilterOperator.IsNotEmpty && rule.IncludeEmpty
+                        ? rule with { IncludeEmpty = false }
+                        : rule;
+                    budget--;
+                    children.Add(normalized);
+                    break;
+                case DataListFilterGroup nested when depth < DataListSchema.MaxFilterDepth:
+                    var clean = CleanGroup(nested, schema, ref budget, depth + 1);
+                    if (clean.Children.Count > 0) children.Add(clean);
+                    break;
+            }
+        }
+        return new DataListFilterGroup(group.Combinator, children);
+    }
+
+    private static string FormatGroup(DataListFilterGroup group, DataListSchema schema)
+    {
+        var sb = new StringBuilder();
+        AppendGroup(sb, group, schema);
+        return sb.ToString();
+    }
+
+    private static void AppendGroup(StringBuilder sb, DataListFilterGroup group, DataListSchema schema)
+    {
+        sb.Append(group.Combinator == FilterCombinator.Or ? "or(" : "and(");
+        for (var i = 0; i < group.Children.Count; i++)
+        {
+            if (i > 0) sb.Append(';');
+            switch (group.Children[i])
+            {
+                case FilterRule rule when schema.TryGetFilter(rule.Key, out var filter):
+                    var name = rule.Operator == filter.DefaultOperator ? rule.Key : rule.Key + "." + OperatorName(rule.Operator);
+                    sb.Append(name).Append('=').Append(EscapeTreeValue(FilterRuleText.Format(rule)));
+                    break;
+                case DataListFilterGroup nested:
+                    AppendGroup(sb, nested, schema);
+                    break;
+            }
+        }
+        sb.Append(')');
+    }
+
+    private static string EscapeTreeValue(string text)
+    {
+        if (text.AsSpan().IndexOfAny("();=") < 0) return text;
+        var sb = new StringBuilder(text.Length + 8);
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case '(': sb.Append("%28"); break;
+                case ')': sb.Append("%29"); break;
+                case ';': sb.Append("%3B"); break;
+                case '=': sb.Append("%3D"); break;
+                default: sb.Append(c); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string UnescapeTreeValue(string text)
+    {
+        if (!text.Contains('%')) return text;
+        var sb = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '%' && i + 2 < text.Length && TryTreeEscape(text.AsSpan(i + 1, 2), out var c))
+            {
+                sb.Append(c);
+                i += 2;
+            }
+            else
+            {
+                sb.Append(text[i]);
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static bool TryTreeEscape(ReadOnlySpan<char> hex, out char c)
+    {
+        if (hex.Equals("28", StringComparison.OrdinalIgnoreCase)) { c = '('; return true; }
+        if (hex.Equals("29", StringComparison.OrdinalIgnoreCase)) { c = ')'; return true; }
+        if (hex.Equals("3B", StringComparison.OrdinalIgnoreCase)) { c = ';'; return true; }
+        if (hex.Equals("3D", StringComparison.OrdinalIgnoreCase)) { c = '='; return true; }
+        c = default;
+        return false;
+    }
+
+    private static bool TryParseGroup(string raw, DataListSchema schema, TimeZoneInfo? zone, out DataListFilterGroup group)
+    {
+        group = DataListFilterGroup.Empty;
+        if (raw.Length > 16_384) return false;
+        var pos = 0;
+        var budget = schema.MaxFilterRules;
+        if (!ParseGroupNode(raw, ref pos, schema, zone, ref budget, 0, out var parsed) || pos != raw.Length || parsed.Children.Count == 0)
+            return false;
+        group = parsed;
+        return true;
+    }
+
+    private static bool ParseGroupNode(
+        string text,
+        ref int pos,
+        DataListSchema schema,
+        TimeZoneInfo? zone,
+        ref int budget,
+        int depth,
+        out DataListFilterGroup group)
+    {
+        group = DataListFilterGroup.Empty;
+        if (depth > DataListSchema.MaxFilterDepth) return false;
+
+        FilterCombinator combinator;
+        if (text.AsSpan(pos).StartsWith("or(", StringComparison.OrdinalIgnoreCase))
+        {
+            combinator = FilterCombinator.Or;
+            pos += 3;
+        }
+        else if (text.AsSpan(pos).StartsWith("and(", StringComparison.OrdinalIgnoreCase))
+        {
+            combinator = FilterCombinator.And;
+            pos += 4;
+        }
+        else
+        {
+            return false;
+        }
+
+        var children = new List<DataListFilterNode>();
+        while (pos < text.Length && text[pos] != ')')
+        {
+            if (text.AsSpan(pos).StartsWith("or(", StringComparison.OrdinalIgnoreCase)
+                || text.AsSpan(pos).StartsWith("and(", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!ParseGroupNode(text, ref pos, schema, zone, ref budget, depth + 1, out var nested)) return false;
+                if (nested.Children.Count > 0) children.Add(nested);
+            }
+            else
+            {
+                var start = pos;
+                while (pos < text.Length && text[pos] is not ';' and not ')') pos++;
+                var segment = text[start..pos];
+                var eq = segment.IndexOf('=');
+                if (eq > 0 && budget > 0)
+                {
+                    var name = segment[..eq];
+                    var val = UnescapeTreeValue(segment[(eq + 1)..]);
+                    if (TryResolve(name, schema, out var key, out var op, out var filter)
+                        && FilterRuleText.Parse(filter, key, op ?? filter.DefaultOperator, val, zone) is { } rule)
+                    {
+                        budget--;
+                        children.Add(rule);
+                    }
+                }
+            }
+            if (pos < text.Length && text[pos] == ';') pos++;
+            else if (pos < text.Length && text[pos] != ')') return false;
+        }
+        if (pos >= text.Length || text[pos] != ')') return false;
+        pos++;
+        group = new DataListFilterGroup(combinator, children);
+        return true;
+    }
+
+    // ---- flat URL reading/writing
+
     private static string MergeRepeated(FilterKind kind, List<string> values)
     {
         var filled = values.Where(v => v.Length > 0).ToList();
@@ -147,7 +452,7 @@ public static class DataListStateQuery
         return includeEmpty ? payload + "," + FilterRuleText.IncludeEmptyToken : payload;
     }
 
-    private static string Key(string? prefix, string name) => string.IsNullOrEmpty(prefix) ? name : prefix + "." + name;
+    internal static string Key(string? prefix, string name) => string.IsNullOrEmpty(prefix) ? name : prefix + "." + name;
 
     private static List<DataListSort> CleanSort(IReadOnlyList<DataListSort> sort, DataListSchema schema)
     {
@@ -200,10 +505,10 @@ public static class DataListStateQuery
         return FilterRuleText.Escape(value);
     }
 
-    private static void WriteFilters(DataListState state, DataListSchema schema, string? prefix, Dictionary<string, string> query)
+    private static void WriteFlatFilters(IReadOnlyList<FilterRule> stateFilters, DataListSchema schema, string? prefix, Dictionary<string, string> query)
     {
         var rules = new List<FilterRule>();
-        foreach (var rule in state.Filters)
+        foreach (var rule in stateFilters)
         {
             if (rule is null || !schema.TryGetFilter(rule.Key, out var filter) || !filter.IsValid(rule)) continue;
             var normalized = rule.Operator is FilterOperator.IsEmpty or FilterOperator.IsNotEmpty && rule.IncludeEmpty ? rule with { IncludeEmpty = false } : rule;
@@ -250,8 +555,6 @@ public static class DataListStateQuery
         return result;
     }
 
-    // A GET form cannot write the "from..to" of a range in one field, so it sends two: f.<key>.from and f.<key>.to, which mean f.<key>.between. Both empty clears the filter, one empty is an open end.
-    // The keys the app writes (f.<key>.between) win, and a filter whose key really ends in ".from" or ".to" keeps that meaning.
     private static void ReadRangeFields(Dictionary<string, string> pairs, DataListSchema schema, string filterPrefix, List<FilterRule> fromUrl, HashSet<string> cleared, TimeZoneInfo? zone)
     {
         Dictionary<string, (string From, string To, DataListFilter Filter)>? ranges = null;
@@ -275,7 +578,6 @@ public static class DataListStateQuery
         {
             if (fromUrl.Any(r => r.Key == key && r.Operator == FilterOperator.Between)) continue;
             if (from.Length == 0 && to.Length == 0) { cleared.Add(key); continue; }
-            // The include-empty token of a range travels in a companion field with the key a rule of the app uses (f.<key>.between=~): two ends cannot carry it.
             var includeEmpty = pairs.TryGetValue(filterPrefix + key + ".between", out var companion) && companion.Split(',').Contains(FilterRuleText.IncludeEmptyToken);
             var rule = FilterRuleText.Parse(filter, key, FilterOperator.Between, from + ".." + to + (includeEmpty ? "," + FilterRuleText.IncludeEmptyToken : ""), zone);
             if (rule is not null) fromUrl.Add(rule);
@@ -301,5 +603,19 @@ public static class DataListStateQuery
         op = null;
         filter = null!;
         return false;
+    }
+
+    /// <summary>Reports whether a query key belongs to the managed keys of a data list under <paramref name="prefix"/>.</summary>
+    internal static bool IsManagedKey(string key, string? prefix, DataListQueryOptions options)
+    {
+        var rest = string.IsNullOrEmpty(prefix)
+            ? key
+            : key.Length > prefix.Length && key[prefix.Length] == '.' && key.StartsWith(prefix, StringComparison.Ordinal)
+                ? key[(prefix.Length + 1)..]
+                : null;
+        if (rest is null) return false;
+        return rest is "q" or "p" or "ps" or "s" or "c" or "cb" or "l"
+            || rest.StartsWith("f.", StringComparison.Ordinal)
+            || (options.EncodeFilterGroups && rest == options.FilterTreeKey);
     }
 }

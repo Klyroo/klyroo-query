@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Breaking
+
+- Replace FilterValue.Range with NumberRange, DateRange or MomentRange and pass nullable scalar bounds.
+- Access FormatField, TryReadNumber, CompareField and HasStructuredValueFor through schema.Rows.
+- Cursor paging skips the total count by default. Pass includeCount: true to ToRequest to request it.
+
+
 ### Added
 
 - A versioning policy, [Versioning and migration](https://github.com/Klyroo/klyroo-stack/blob/main/docs/versioning.md): what the version number promises from `1.0.0`, how an API is removed, and what to change when you upgrade.

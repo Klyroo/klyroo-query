@@ -41,6 +41,31 @@ public sealed record DataListFacetResult
     public override int GetHashCode() => HashCode.Combine(Key, Missing, Total, Truncated, SequenceEquality.Hash(Options));
 }
 
+/// <summary>
+/// A typed aggregate summary value for a field or column, returned in <see cref="DataListResult{T}.Summaries"/> so remote providers
+/// can deliver footer sums, averages, counts or formatted labels in a single round-trip without boxing to <see cref="object"/>.
+/// </summary>
+public sealed record DataListSummaryEntry
+{
+    /// <summary>A numeric aggregate value (sum, average, min, max), or <see langword="null"/> when not numeric.</summary>
+    public decimal? Number { get; init; }
+
+    /// <summary>An integer count aggregate, or <see langword="null"/> when not a count.</summary>
+    public long? Count { get; init; }
+
+    /// <summary>A pre-formatted or textual summary value, or <see langword="null"/> when none.</summary>
+    public string? Text { get; init; }
+
+    /// <summary>Creates a numeric summary entry.</summary>
+    public static DataListSummaryEntry FromNumber(decimal value) => new() { Number = value };
+
+    /// <summary>Creates a count summary entry.</summary>
+    public static DataListSummaryEntry FromCount(long value) => new() { Count = value };
+
+    /// <summary>Creates a text summary entry.</summary>
+    public static DataListSummaryEntry FromText(string value) => new() { Text = value };
+}
+
 /// <summary>A page of rows and what goes with it.</summary>
 /// <typeparam name="T">The row type.</typeparam>
 /// <param name="Items">The rows of the page.</param>
@@ -84,16 +109,31 @@ public sealed record DataListResult<T>(
         init => _hasPreviousPage = value;
     }
 
+    /// <summary>
+    /// Optional typed per-key aggregate summaries computed alongside the page (e.g. column totals, averages, or counts), keyed by field or column key.
+    /// <see langword="null"/> when no summaries were computed.
+    /// </summary>
+    public IReadOnlyDictionary<string, DataListSummaryEntry>? Summaries { get; init; }
+
     /// <summary>Value equality: the items are compared one by one with their own equality, like the other lists of the model.</summary>
     public bool Equals(DataListResult<T>? other) =>
         other is not null && TotalCount == other.TotalCount && NextCursor == other.NextCursor && PreviousCursor == other.PreviousCursor
         && HasNextPage == other.HasNextPage && HasPreviousPage == other.HasPreviousPage
         && SequenceEquality.Equal(Items, other.Items)
-        && (Facets is null ? other.Facets is null : other.Facets is not null && SequenceEquality.Equal(Facets, other.Facets));
+        && (Facets is null ? other.Facets is null : other.Facets is not null && SequenceEquality.Equal(Facets, other.Facets))
+        && SequenceEquality.EqualDictionaries(Summaries, other.Summaries);
 
     /// <inheritdoc />
     public override int GetHashCode() =>
-        HashCode.Combine(TotalCount, NextCursor, PreviousCursor, HasNextPage, HasPreviousPage, SequenceEquality.Hash(Items), Facets is null ? 0 : SequenceEquality.Hash(Facets));
+        HashCode.Combine(
+            TotalCount,
+            NextCursor,
+            PreviousCursor,
+            HasNextPage,
+            HasPreviousPage,
+            SequenceEquality.Hash(Items),
+            Facets is null ? 0 : SequenceEquality.Hash(Facets),
+            SequenceEquality.HashDictionary(Summaries));
 }
 
 /// <summary>Loads a page of rows for a request. The same shape for an in-memory list, an EF query or an HTTP call.</summary>

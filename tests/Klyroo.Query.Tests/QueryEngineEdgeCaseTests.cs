@@ -102,13 +102,13 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
         var minOnly = Schema.ExecuteInMemory(SampleDeals(), new DataListRequest(
             DataListPaging.None.Instance, [new DataListSort("id", Descending: false)],
             DataListFilterGroup.And(new FilterRule("amount", FilterOperator.Between,
-                new FilterValue.Range(new FilterValue.Number(120_000m), null)))));
+                new FilterValue.NumberRange(120_000m, null)))));
         Assert.Equal([1, 5], minOnly.Items.Select(x => x.Id).ToArray());
 
         var maxOnly = Schema.ExecuteInMemory(SampleDeals(), new DataListRequest(
             DataListPaging.None.Instance, [new DataListSort("id", Descending: false)],
             DataListFilterGroup.And(new FilterRule("amount", FilterOperator.Between,
-                new FilterValue.Range(null, new FilterValue.Number(45_000m))))));
+                new FilterValue.NumberRange(null, 45_000m)))));
         Assert.Equal([2, 6], maxOnly.Items.Select(x => x.Id).ToArray());
     }
 
@@ -205,9 +205,9 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
             [new DataListSort("amount", Descending: true)],
             DataListFilterGroup.Or(
                 new FilterRule("region", FilterOperator.IsNot, new FilterValue.List(["APAC"])),
-                new FilterRule("closeDate", FilterOperator.Between, new FilterValue.Range(
-                    new FilterValue.Date(new DateOnly(2026, 1, 1)),
-                    new FilterValue.Date(new DateOnly(2026, 12, 31))))),
+                new FilterRule("closeDate", FilterOperator.Between, new FilterValue.DateRange(
+                    new DateOnly(2026, 1, 1),
+                    new DateOnly(2026, 12, 31)))),
             new DataListSearch("cloud"),
             facets: [new DataListFacetRequest("region", Mode: FacetMode.IncludeSelf)]);
 
@@ -279,10 +279,10 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
             .Field(p => p.Boss!.Name, f => f.Key("bossName")));
         Assert.Equal(["name", "bossName"], schema.FieldInfos.Select(f => f.Key).ToArray());
         Assert.True(schema.FieldInfos[0].Sortable);
-        Assert.Equal("ann", schema.FormatField(new Person("ann", null), "name", null, null));
-        Assert.Null(schema.FormatField(new Person("ann", null), "bossName", null, null));
-        Assert.Equal("bo", schema.FormatField(new Person("ann", new Person("bo", null)), "bossName", null, null));
-        Assert.Null(schema.FormatField(new Person("ann", null), "nope", null, null));
+        Assert.Equal("ann", schema.Rows.FormatField(new Person("ann", null), "name", null, null));
+        Assert.Null(schema.Rows.FormatField(new Person("ann", null), "bossName", null, null));
+        Assert.Equal("bo", schema.Rows.FormatField(new Person("ann", new Person("bo", null)), "bossName", null, null));
+        Assert.Null(schema.Rows.FormatField(new Person("ann", null), "nope", null, null));
         Assert.Equal("boss.name", DataListSchema.DefaultFieldKey((System.Linq.Expressions.Expression<Func<Person, string?>>)(p => p.Boss!.Name)));
     }
 
@@ -294,10 +294,10 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
             .Field(p => p.Shipped, f => f.Sortable())
             .Collection(p => p.Tags, t => t, c => c.Key("tags")));
         var product = new Product(1234.5m, new DateOnly(2026, 3, 9), 2.5, ["a", "b"]);
-        Assert.Equal("1234.50", schema.FormatField(product, "price", "F2", System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal("1234,50", schema.FormatField(product, "price", "F2", new System.Globalization.CultureInfo("fr-FR")));
-        Assert.Equal("09/03/2026", schema.FormatField(product, "shipped", "d", new System.Globalization.CultureInfo("fr-FR")));
-        Assert.Equal("a, b", schema.FormatField(product, "tags", null, null));
+        Assert.Equal("1234.50", schema.Rows.FormatField(product, "price", "F2", System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal("1234,50", schema.Rows.FormatField(product, "price", "F2", new System.Globalization.CultureInfo("fr-FR")));
+        Assert.Equal("09/03/2026", schema.Rows.FormatField(product, "shipped", "d", new System.Globalization.CultureInfo("fr-FR")));
+        Assert.Equal("a, b", schema.Rows.FormatField(product, "tags", null, null));
         Assert.True(schema.FieldInfos.Single(f => f.Key == "price").HasStructuredValue);
         Assert.True(schema.FieldInfos.Single(f => f.Key == "shipped").HasStructuredValue);
         Assert.False(schema.FieldInfos.Single(f => f.Key == "tags").HasStructuredValue);
@@ -310,13 +310,13 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
             .Field(a => a.Typed, f => f.Key("typed"))
             .Field(a => a.Text, f => f.Key("text"))
             .Field(a => a.Value, f => f.Key("value")));
-        Assert.True(schema.HasStructuredValueFor(new Anything(1, "t", "x"), "typed"));
-        Assert.False(schema.HasStructuredValueFor(new Anything(1, "t", "x"), "text"));
-        Assert.False(schema.HasStructuredValueFor(new Anything(1, "t", "x"), "value"));
-        Assert.True(schema.HasStructuredValueFor(new Anything(1, "t", 5), "value"));
-        Assert.True(schema.HasStructuredValueFor(new Anything(1, "t", new DateTime(2024, 1, 1)), "value"));
-        Assert.False(schema.HasStructuredValueFor(new Anything(1, "t", null), "value"));
-        Assert.False(schema.HasStructuredValueFor(new Anything(1, "t", 5), "nope"));
+        Assert.True(schema.Rows.HasStructuredValueFor(new Anything(1, "t", "x"), "typed"));
+        Assert.False(schema.Rows.HasStructuredValueFor(new Anything(1, "t", "x"), "text"));
+        Assert.False(schema.Rows.HasStructuredValueFor(new Anything(1, "t", "x"), "value"));
+        Assert.True(schema.Rows.HasStructuredValueFor(new Anything(1, "t", 5), "value"));
+        Assert.True(schema.Rows.HasStructuredValueFor(new Anything(1, "t", new DateTime(2024, 1, 1)), "value"));
+        Assert.False(schema.Rows.HasStructuredValueFor(new Anything(1, "t", null), "value"));
+        Assert.False(schema.Rows.HasStructuredValueFor(new Anything(1, "t", 5), "nope"));
     }
 
     private sealed record Anything(int Typed, string Text, object? Value);
@@ -331,17 +331,17 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
             .Collection(p => p.Tags, t => t, c => c.Key("tags")));
         var cheap = new Product(10m, new DateOnly(2026, 1, 1), 1.5, []);
         var dear = new Product(200m, new DateOnly(2025, 1, 1), double.NaN, []);
-        Assert.True(schema.TryReadNumber(cheap, "price", out var price));
+        Assert.True(schema.Rows.TryReadNumber(cheap, "price", out var price));
         Assert.Equal(10m, price);
-        Assert.True(schema.TryReadNumber(cheap, "weight", out var weight));
+        Assert.True(schema.Rows.TryReadNumber(cheap, "weight", out var weight));
         Assert.Equal(1.5m, weight);
-        Assert.False(schema.TryReadNumber(dear, "weight", out _));
-        Assert.False(schema.TryReadNumber(cheap, "shipped", out _));
-        Assert.False(schema.TryReadNumber(cheap, "tags", out _));
-        Assert.False(schema.TryReadNumber(cheap, "nope", out _));
-        Assert.True(schema.CompareField(cheap, dear, "price") < 0);
-        Assert.True(schema.CompareField(cheap, dear, "shipped") > 0);
-        Assert.Equal(0, schema.CompareField(cheap, dear, "nope"));
+        Assert.False(schema.Rows.TryReadNumber(dear, "weight", out _));
+        Assert.False(schema.Rows.TryReadNumber(cheap, "shipped", out _));
+        Assert.False(schema.Rows.TryReadNumber(cheap, "tags", out _));
+        Assert.False(schema.Rows.TryReadNumber(cheap, "nope", out _));
+        Assert.True(schema.Rows.CompareField(cheap, dear, "price") < 0);
+        Assert.True(schema.Rows.CompareField(cheap, dear, "shipped") > 0);
+        Assert.Equal(0, schema.Rows.CompareField(cheap, dear, "nope"));
     }
 
     [Fact]
@@ -405,7 +405,7 @@ public sealed class QueryEngineEdgeCaseTests : BunitContext
             DataListFilterGroup.And(
                 new FilterRule("owner", FilterOperator.IsEmpty),
                 new FilterRule("closeDate", FilterOperator.Between,
-                    new FilterValue.Range(new FilterValue.Date(new DateOnly(2026, 3, 1)), new FilterValue.Date(new DateOnly(2026, 4, 30))))));
+                    new FilterValue.DateRange(new DateOnly(2026, 3, 1), new DateOnly(2026, 4, 30)))));
         var emptyQ = Schema.Apply(db.Deals.AsNoTracking(), emptyOwnerReq);
         var emptyRows = await EfAsyncQueryExecutor.ToListAsync(emptyQ.Page, ct);
         Assert.Equal([3, 4], emptyRows.Select(x => x.Id).ToArray());

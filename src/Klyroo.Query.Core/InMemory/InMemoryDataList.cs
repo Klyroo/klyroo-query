@@ -190,7 +190,7 @@ public static class InMemoryDataList
         {
             key = null;
             values = [];
-            return DataListCursor.TryDecode(text, signature, sort.Count, out var keyText, out var texts)
+            return DataListCursor.TryDecode(text, signature, sort.Count, out var keyText, out var texts, schema.CursorCodec)
                 && TryParseValues(sort, texts, out values)
                 && TextConvert.TryParse(keyText, keyType, out key);
         }
@@ -228,7 +228,7 @@ public static class InMemoryDataList
         string? next = null, previous = null;
         if (page.Count > 0)
         {
-            string Encode(T row) => DataListCursor.Encode(signature, schema.GetRowKey(row), [.. sort.Select(s => CursorValue.Format(s.Field.Getter(row)))]);
+            string Encode(T row) => DataListCursor.Encode(signature, schema.GetRowKey(row), [.. sort.Select(s => CursorValue.Format(s.Field.Getter(row)))], schema.CursorCodec);
             // the side the walk goes to has a cursor when rows remain there; the side it came from when it started at a cursor
             if (backward ? more : hasAfter) previous = Encode(page[0]);
             if (backward ? hasBefore : more) next = Encode(page[^1]);

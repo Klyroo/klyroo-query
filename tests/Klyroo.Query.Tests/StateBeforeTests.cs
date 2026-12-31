@@ -41,7 +41,8 @@ public sealed class StateBeforeTests
         Assert.DoesNotContain("before", JsonSerializer.Serialize(state, DataListJsonContext.Default.DataListState), StringComparison.Ordinal);
 
         var paging = Assert.IsType<DataListPaging.Cursor>(state.ToRequest(cursorPaging: true).Paging);
-        Assert.Equal(new DataListPaging.Cursor("abc", 3, Count: true), paging);
+        Assert.Equal(new DataListPaging.Cursor("abc", 3, Count: false), paging);
+        Assert.Equal(new DataListPaging.Cursor("abc", 3, Count: true), state.ToRequest(cursorPaging: true, includeCount: true).Paging);
         Assert.Null(DataListStateQuery.FromQuery(Pairs(query), Schema).Before);
     }
 
@@ -89,11 +90,13 @@ public sealed class StateBeforeTests
     {
         var state = Schema.DefaultState with { Before = "row-4" };
 
-        Assert.Equal(DataListPaging.Cursor.Backward("row-4", 3, count: true), state.ToRequest(cursorPaging: true).Paging);
+        Assert.Equal(DataListPaging.Cursor.Backward("row-4", 3, count: false), state.ToRequest(cursorPaging: true).Paging);
+        Assert.Equal(DataListPaging.Cursor.Backward("row-4", 3, count: true), state.ToRequest(new DataListRequestOptions { CursorPaging = true, IncludeCount = true }).Paging);
         // Both cursors: the rows between them.
-        Assert.Equal(new DataListPaging.Cursor("row-1", 3, Count: true) { Before = "row-4", FromEnd = true }, (state with { Cursor = "row-1" }).ToRequest(cursorPaging: true).Paging);
-        // Offset paging ignores it.
-        Assert.IsType<DataListPaging.Offset>(state.ToRequest().Paging);
+        Assert.Equal(new DataListPaging.Cursor("row-1", 3, Count: false) { Before = "row-4", FromEnd = true }, (state with { Cursor = "row-1" }).ToRequest(cursorPaging: true).Paging);
+        // Offset paging ignores it and defaults to Count = true (can opt out with includeCount: false).
+        Assert.True(Assert.IsType<DataListPaging.Offset>(state.ToRequest().Paging).Count);
+        Assert.False(Assert.IsType<DataListPaging.Offset>(state.ToRequest(includeCount: false).Paging).Count);
     }
 
     [Fact]

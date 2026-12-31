@@ -30,11 +30,13 @@ public sealed class ClosedHierarchyTests
             new FilterValue.Date(new DateOnly(2026, 11, 28)),
             new FilterValue.Moment(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero)),
             new FilterValue.List(["a", "b"]),
-            new FilterValue.Range(new FilterValue.Number(1m), new FilterValue.Number(10m)),
+            new FilterValue.NumberRange(1m, 10m),
+            new FilterValue.DateRange(new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31)),
+            new FilterValue.MomentRange(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), null),
         ];
 
         var labels = values.Select(DescribeValue).ToArray();
-        Assert.Equal(["text", "number", "bool", "date", "moment", "list:2", "range"], labels);
+        Assert.Equal(["text", "number", "bool", "date", "moment", "list:2", "numberRange", "dateRange", "momentRange"], labels);
     }
 
     [Fact]
@@ -65,7 +67,9 @@ public sealed class ClosedHierarchyTests
         FilterValue.Date => "date",
         FilterValue.Moment => "moment",
         FilterValue.List l => $"list:{l.Values.Count}",
-        FilterValue.Range => "range",
+        FilterValue.NumberRange => "numberRange",
+        FilterValue.DateRange => "dateRange",
+        FilterValue.MomentRange => "momentRange",
     };
 
     private static string DescribePaging(DataListPaging paging) => paging switch

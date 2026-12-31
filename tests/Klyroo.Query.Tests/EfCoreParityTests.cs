@@ -74,7 +74,8 @@ public sealed class EfCoreParityTests
     private static FilterValue.Number Number(decimal value) => new(value);
     private static FilterValue.Date Day(int year, int month, int day) => new(new DateOnly(year, month, day));
     private static FilterValue.List List(params string[] values) => new(values);
-    private static FilterValue.Range Range(FilterValue? from, FilterValue? to) => new(from, to);
+    private static FilterValue.NumberRange NumRange(decimal? from, decimal? to) => new(from, to);
+    private static FilterValue.DateRange DayRange(DateOnly? from, DateOnly? to) => new(from, to);
 
     private static readonly Dictionary<string, DataListFilterNode> Cases = new()
     {
@@ -120,14 +121,14 @@ public sealed class EfCoreParityTests
         ["score gte"] = new FilterRule("score", FilterOperator.Gte, Number(70)),
         ["score lt"] = new FilterRule("score", FilterOperator.Lt, Number(90)),
         ["score lte"] = new FilterRule("score", FilterOperator.Lte, Number(90)),
-        ["score between"] = new FilterRule("score", FilterOperator.Between, Range(Number(70), Number(90))),
-        ["score between from"] = new FilterRule("score", FilterOperator.Between, Range(Number(90), null)),
-        ["score between to"] = new FilterRule("score", FilterOperator.Between, Range(null, Number(70))),
+        ["score between"] = new FilterRule("score", FilterOperator.Between, NumRange(70, 90)),
+        ["score between from"] = new FilterRule("score", FilterOperator.Between, NumRange(90, null)),
+        ["score between to"] = new FilterRule("score", FilterOperator.Between, NumRange(null, 70)),
         ["score isEmpty"] = new FilterRule("score", FilterOperator.IsEmpty),
         ["score isNotEmpty"] = new FilterRule("score", FilterOperator.IsNotEmpty),
         ["amount is"] = new FilterRule("amount", FilterOperator.Is, Number(110.25m)),
         ["amount gt"] = new FilterRule("amount", FilterOperator.Gt, Number(95)),
-        ["amount between"] = new FilterRule("amount", FilterOperator.Between, Range(Number(95), Number(120.5m))),
+        ["amount between"] = new FilterRule("amount", FilterOperator.Between, NumRange(95, 120.5m)),
         ["active is"] = new FilterRule("active", FilterOperator.Is, new FilterValue.Boolean(true)),
         ["active isNot"] = new FilterRule("active", FilterOperator.IsNot, new FilterValue.Boolean(true)),
         ["flag is"] = new FilterRule("flag", FilterOperator.Is, new FilterValue.Boolean(true)),
@@ -139,13 +140,13 @@ public sealed class EfCoreParityTests
         ["hired isNot"] = new FilterRule("hired", FilterOperator.IsNot, Day(2024, 3, 15)),
         ["hired before"] = new FilterRule("hired", FilterOperator.Before, Day(2024, 3, 15)),
         ["hired after"] = new FilterRule("hired", FilterOperator.After, Day(2024, 3, 15)),
-        ["hired between"] = new FilterRule("hired", FilterOperator.Between, Range(Day(2024, 1, 1), Day(2025, 1, 10))),
+        ["hired between"] = new FilterRule("hired", FilterOperator.Between, DayRange(new DateOnly(2024, 1, 1), new DateOnly(2025, 1, 10))),
         ["seen is"] = new FilterRule("seen", FilterOperator.Is, Day(2026, 1, 10)),
         ["seen isNot"] = new FilterRule("seen", FilterOperator.IsNot, Day(2026, 1, 10)),
         ["seen before"] = new FilterRule("seen", FilterOperator.Before, Day(2026, 1, 10)),
         ["seen before or empty"] = new FilterRule("seen", FilterOperator.Before, Day(2026, 1, 10), IncludeEmpty: true),
         ["seen after"] = new FilterRule("seen", FilterOperator.After, Day(2026, 1, 10)),
-        ["seen between"] = new FilterRule("seen", FilterOperator.Between, Range(Day(2026, 1, 10), Day(2026, 1, 11))),
+        ["seen between"] = new FilterRule("seen", FilterOperator.Between, DayRange(new DateOnly(2026, 1, 10), new DateOnly(2026, 1, 11))),
         ["seen after a moment"] = new FilterRule("seen", FilterOperator.After, new FilterValue.Moment(new DateTimeOffset(2026, 1, 10, 12, 0, 0, TimeSpan.Zero))),
         ["seen isEmpty"] = new FilterRule("seen", FilterOperator.IsEmpty),
         ["seen isNotEmpty"] = new FilterRule("seen", FilterOperator.IsNotEmpty),
