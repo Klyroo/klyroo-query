@@ -690,11 +690,12 @@ public static class FilterText
         FilterValue.NumberRange range => string.Create(CultureInfo.InvariantCulture, $"{range.From}..{range.To}"),
         FilterValue.DateRange range => string.Create(CultureInfo.InvariantCulture, $"{range.From:O}..{range.To:O}"),
         FilterValue.MomentRange range => string.Create(CultureInfo.InvariantCulture, $"{range.From:O}..{range.To:O}"),
+        _ => throw new NotSupportedException($"No translation for a {value.GetType().Name}."),
     };
 }
 ```
 
-`FilterValue` is a closed hierarchy: in C# 15 the compiler knows that the `switch` above names every kind of value, and refuses a `_` arm. In C# 14 (.NET 10) it warns that the `switch` may miss a case (CS8509): add `_ => throw new NotSupportedException()` there.
+The `_` arm is for a kind of value that a later version adds: a translation that does not know it must fail, not skip the rule.
 
 Three points keep a translation correct:
 
@@ -772,11 +773,9 @@ IReadOnlyDictionary<string, string> query = DataListStateQuery.ToQuery(
 
 Goal: share a link to a filter such as "active, or older than 60".
 
-`Filters` of a state is a flat list. Set `FilterGroup` for a tree, and turn on `EncodeFilterGroups` where you write and where you read:
+`Filters` of a state is a flat list. Set `FilterGroup` for a tree:
 
 ```csharp
-var options = new DataListQueryOptions { EncodeFilterGroups = true };
-
 DataListState state = schema.DefaultState with
 {
     FilterGroup = new DataListFilterGroup(FilterCombinator.Or,
@@ -786,12 +785,12 @@ DataListState state = schema.DefaultState with
     ]),
 };
 
-IReadOnlyDictionary<string, string> query = DataListStateQuery.ToQuery(state, schema, options);
+IReadOnlyDictionary<string, string> query = DataListStateQuery.ToQuery(state, schema);
 DataListState read = DataListStateQuery.FromQuery(
-    query.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value)), schema, options);
+    query.Select(pair => new KeyValuePair<string, string?>(pair.Key, pair.Value)), schema);
 ```
 
-The tree is one key, `fg` (`FilterTreeKey` renames it), and a flat list still has its readable `f.` keys. To write URLs in a form of your own, implement `IDataListUrlCodec` and set it as `Codec` of the options.
+The tree is one key, `fg`, and a flat list still has its readable `f.` keys. `DataListQueryOptions` changes that: `FilterTreeKey` renames the key, and `EncodeFilterGroups = false` leaves trees out of the URL. To write URLs in a form of your own, implement `IDataListUrlCodec` and set it as `Codec` of the options.
 
 ## Build your own list component on the query layer
 

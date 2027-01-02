@@ -253,7 +253,7 @@ public sealed class Redesign020Tests : BunitContext
         Assert.Equal(FilterCombinator.Or, fromReordered!.EffectiveFilter.Combinator);
 
         // Compact URL encoding: OR tree emits fg=..., flat AND still emits clean f.<key>=...
-        var opts = new DataListQueryOptions { EncodeFilterGroups = true };
+        var opts = DataListQueryOptions.Default;
         var flatQuery = DataListStateQuery.ToQuery(flat, StandardSchema, opts);
         Assert.DoesNotContain("fg", flatQuery.Keys);
         Assert.Contains("f.priority.is", flatQuery.Keys);
@@ -269,6 +269,9 @@ public sealed class Redesign020Tests : BunitContext
             opts,
             prefix: "ord");
         Assert.Equal(state, restored);
+
+        // Turned off, a tree stays out of the URL
+        Assert.Empty(DataListStateQuery.ToQuery(StandardSchema.DefaultState with { FilterGroup = orTree }, StandardSchema, new DataListQueryOptions { EncodeFilterGroups = false }));
 
         // Malformed / deeply nested fg fails closed cleanly
         var broken = DataListStateQuery.FromQuery([new("fg", "or(invalid(((")], StandardSchema, opts);
@@ -597,8 +600,7 @@ public sealed class Redesign020Tests : BunitContext
         nav.NavigateTo("http://localhost/orders?utm_source=email&ord.q=init&ord.p=2");
 
         var qs = Services.GetRequiredService<QueryState>();
-        var opts = new DataListQueryOptions { EncodeFilterGroups = true };
-        using var binding = qs.BindDataList(StandardSchema, "OrdersTable", new RendererInfo("Server", true), prefix: "ord", options: opts);
+        using var binding = qs.BindDataList(StandardSchema, "OrdersTable", new RendererInfo("Server", true), prefix: "ord");
 
         Assert.Equal("init", binding.Value.Search);
         Assert.Equal(2, binding.Value.Page);

@@ -163,7 +163,7 @@ public abstract class DataListSchema
         {
             DataListPaging.Offset o => o with { Skip = Math.Max(0, o.Skip), Take = ClampTake(o.Take) },
             DataListPaging.Cursor c => c with { Take = ClampTake(c.Take) },
-            DataListPaging.None none => none,
+            _ => request.Paging,
         };
 
         var sort = new List<DataListSort>();

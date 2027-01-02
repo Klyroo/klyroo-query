@@ -3,9 +3,9 @@ using System.Text.Json.Serialization;
 namespace Klyroo.Query;
 
 /// <summary>
-/// The value of a <see cref="FilterRule"/>. A closed hierarchy: <see cref="Text"/>, <see cref="Number"/>, <see cref="Boolean"/>,
+/// The value of a <see cref="FilterRule"/>, one of: <see cref="Text"/>, <see cref="Number"/>, <see cref="Boolean"/>,
 /// <see cref="Date"/> (a calendar day), <see cref="Moment"/> (an instant, for hour, minute and second granularity),
-/// <see cref="List"/>, <see cref="NumberRange"/>, <see cref="DateRange"/> and <see cref="MomentRange"/>.
+/// <see cref="List"/>, <see cref="NumberRange"/>, <see cref="DateRange"/> and <see cref="MomentRange"/>. Only this library adds kinds, and a later version can: give a <c>switch</c> over them a <c>_</c> arm.
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(Text), "text")]
@@ -17,7 +17,7 @@ namespace Klyroo.Query;
 [JsonDerivedType(typeof(NumberRange), "numberRange")]
 [JsonDerivedType(typeof(DateRange), "dateRange")]
 [JsonDerivedType(typeof(MomentRange), "momentRange")]
-public closed record FilterValue
+public abstract record FilterValue
 {
     private protected FilterValue() { }
 
