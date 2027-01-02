@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0-preview.1]
+
 ### Breaking
 
 - `FilterValue.Range` is replaced by `FilterValue.NumberRange`, `FilterValue.DateRange` and `FilterValue.MomentRange`, whose bounds are plain nullable values: a range of texts, or of a number and a date, no longer compiles.
@@ -105,7 +107,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `QueryState`, `QueryValue<T>` and `QueryGroup<TRecord>` for Blazor, registered with `AddKlyrooQuery`: typed query keys with history control, batched writes, key ownership and links for static server rendering.
 - `Klyroo.Query.Core` is marked trimmable and AOT compatible and has no UI dependency.
 
-[Unreleased]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.4...HEAD
+[Unreleased]: https://github.com/klyroo/klyroo-query/compare/v0.2.0-preview.1...HEAD
+[0.2.0-preview.1]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.4...v0.2.0-preview.1
 [0.1.0-preview.4]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.3...v0.1.0-preview.4
 [0.1.0-preview.3]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.2...v0.1.0-preview.3
 [0.1.0-preview.2]: https://github.com/klyroo/klyroo-query/compare/v0.1.0-preview.1...v0.1.0-preview.2
