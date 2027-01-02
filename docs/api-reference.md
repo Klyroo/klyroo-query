@@ -597,7 +597,7 @@ What a `DataListOptionsProvider` is asked for: one page of options for a search.
 
 `Klyroo.Query` · record
 
-How a request pages: `Offset`, `Cursor` or `None`.
+How a request pages: `Offset`, `Cursor` or `None`. Only this library adds kinds, and a later version can: give a `switch` over them a `_` arm.
 
 #### `DataListQueryOptions`
 
@@ -608,8 +608,8 @@ Options controlling how `DataListStateQuery` encodes and decodes URL query param
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `Codec` (init) | `IDataListUrlCodec?` | An optional custom URL codec. When set, `DataListStateQuery` delegates encoding and decoding to it. |
-| `static Default` | `DataListQueryOptions` | The default options: clean flat `f.<key>` rules without compact filter-group tree encoding. |
-| `EncodeFilterGroups` (init) | `bool` | When `true`, non-flat filter trees (OR groups or nested `DataListFilterGroup`s) are encoded compactly under `DataListQueryOptions.FilterTreeKey` (default `fg`), while flat AND rule lists continue to use clean `f.<key>=...` query parameters. |
+| `static Default` | `DataListQueryOptions` | The default options: readable `f.<key>` rules for a flat filter, and one compact `fg` key for a filter with OR or nested groups. |
+| `EncodeFilterGroups` (init) | `bool` | When `true` (the default), non-flat filter trees (OR groups or nested `DataListFilterGroup`s) are encoded compactly under `DataListQueryOptions.FilterTreeKey` (default `fg`), while flat AND rule lists use readable `f.<key>=...` query parameters. `false` leaves such a tree out of the URL: a reload or a shared link then loses it. |
 | `FilterTreeKey` (init) | `string` | The query parameter name used for compact filter-group trees when `DataListQueryOptions.EncodeFilterGroups` is `true`. Defaults to `fg`. |
 
 #### `DataListRequest`
@@ -798,7 +798,7 @@ One condition on a field (or on a query-only filter, see `DataListSchemaBuilder.
 
 `Klyroo.Query` · record
 
-The value of a `FilterRule`. A closed hierarchy: `Text`, `Number`, `Boolean`, `Date` (a calendar day), `Moment` (an instant, for hour, minute and second granularity), `List`, `NumberRange`, `DateRange` and `MomentRange`.
+The value of a `FilterRule`, one of: `Text`, `Number`, `Boolean`, `Date` (a calendar day), `Moment` (an instant, for hour, minute and second granularity), `List`, `NumberRange`, `DateRange` and `MomentRange`. Only this library adds kinds, and a later version can: give a `switch` over them a `_` arm.
 
 #### `FilterValue.List`
 

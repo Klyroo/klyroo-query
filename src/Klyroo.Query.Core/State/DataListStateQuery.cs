@@ -21,14 +21,15 @@ public sealed record DataListQueryOptions
 {
     private readonly string _filterTreeKey = "fg";
 
-    /// <summary>The default options: clean flat <c>f.&lt;key&gt;</c> rules without compact filter-group tree encoding.</summary>
+    /// <summary>The default options: readable <c>f.&lt;key&gt;</c> rules for a flat filter, and one compact <c>fg</c> key for a filter with OR or nested groups.</summary>
     public static DataListQueryOptions Default { get; } = new();
 
     /// <summary>
-    /// When <see langword="true"/>, non-flat filter trees (OR groups or nested <see cref="DataListFilterGroup"/>s) are encoded compactly under
-    /// <see cref="FilterTreeKey"/> (default <c>fg</c>), while flat AND rule lists continue to use clean <c>f.&lt;key&gt;=...</c> query parameters.
+    /// When <see langword="true"/> (the default), non-flat filter trees (OR groups or nested <see cref="DataListFilterGroup"/>s) are encoded compactly under
+    /// <see cref="FilterTreeKey"/> (default <c>fg</c>), while flat AND rule lists use readable <c>f.&lt;key&gt;=...</c> query parameters.
+    /// <see langword="false"/> leaves such a tree out of the URL: a reload or a shared link then loses it.
     /// </summary>
-    public bool EncodeFilterGroups { get; init; }
+    public bool EncodeFilterGroups { get; init; } = true;
 
     /// <summary>The query parameter name used for compact filter-group trees when <see cref="EncodeFilterGroups"/> is <see langword="true"/>. Defaults to <c>fg</c>.</summary>
     public string FilterTreeKey

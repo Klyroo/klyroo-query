@@ -105,9 +105,8 @@ var orState = new DataListState
         new FilterRule("score", FilterOperator.Between, new FilterValue.NumberRange(30, 40))),
     PageSize = schema.DefaultPageSize,
 };
-var treeOpts = new DataListQueryOptions { EncodeFilterGroups = true };
-var orUrl = DataListStateQuery.ToQuery(orState, schema, treeOpts);
-var orRead = DataListStateQuery.FromQuery(orUrl.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)), schema, treeOpts);
+var orUrl = DataListStateQuery.ToQuery(orState, schema);
+var orRead = DataListStateQuery.FromQuery(orUrl.Select(p => new KeyValuePair<string, string?>(p.Key, p.Value)), schema);
 Check("OR state through compact URL", true, orRead == orState);
 
 var summary = DataListSummaryEntry.FromNumber(100m);

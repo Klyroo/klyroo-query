@@ -44,7 +44,7 @@ The flow of a list looks like this:
                                                                        DataListResult<T>
 ```
 
-A filter is a tree. A `FilterRule` holds a key, an operator, a `FilterValue` and an include-empty flag; a `DataListFilterGroup` combines children with AND or OR. `DataListFilterNode`, `FilterValue` (`Text`, `Number`, `Boolean`, `Date`, `Moment`, `List`, `Range`) and `DataListPaging` (`Offset`, `Cursor`, `None`) are C# 15 `closed` hierarchies, so callers can write exhaustive `switch` expressions without a fallback discard arm, and a number is always a `decimal` so that every numeric field type compares exactly. Each `DataListFilter` of the schema belongs to one of five kinds and allows a subset of the 15 operators:
+A filter is a tree. A `FilterRule` holds a key, an operator, a `FilterValue` and an include-empty flag; a `DataListFilterGroup` combines children with AND or OR. `DataListFilterNode` is a C# 15 `closed` hierarchy of those two, so a `switch` over a tree needs no fallback arm. `FilterValue` (`Text`, `Number`, `Boolean`, `Date`, `Moment`, `List`, `NumberRange`, `DateRange`, `MomentRange`) and `DataListPaging` (`Offset`, `Cursor`, `None`) can get another kind in a later version: give a `switch` over them a `_` arm. A number is always a `decimal` so that every numeric field type compares exactly. Each `DataListFilter` of the schema belongs to one of five kinds and allows a subset of the 15 operators:
 
 | Kind | Operators |
 | :--- | :--- |

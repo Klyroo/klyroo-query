@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Breaking
+
+The last changes of the public API before it freezes at `1.0.0-rc.1`. The [migration notes](https://github.com/Klyroo/klyroo-stack/blob/main/docs/versioning.md#migrate-from-020-preview1) show each one.
+
+- `DataListQueryOptions.EncodeFilterGroups` is `true` by default: a filter with OR or nested groups is written to the URL as `fg`, and read back from it. Before, it was left out without a word, and a reload lost it. A flat filter has the same URL as before. Set `EncodeFilterGroups = false` for the old URLs.
+- `FilterValue` and `DataListPaging` are no longer `closed`: a later version can add a kind. Give a `switch` over them a `_` arm. `DataListFilterNode` stays `closed`.
+
 ## [0.2.0-preview.1]
 
 ### Breaking

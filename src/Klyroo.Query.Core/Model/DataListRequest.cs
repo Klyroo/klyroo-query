@@ -2,12 +2,12 @@ using System.Text.Json.Serialization;
 
 namespace Klyroo.Query;
 
-/// <summary>How a request pages: <see cref="Offset"/>, <see cref="Cursor"/> or <see cref="None"/>.</summary>
+/// <summary>How a request pages: <see cref="Offset"/>, <see cref="Cursor"/> or <see cref="None"/>. Only this library adds kinds, and a later version can: give a <c>switch</c> over them a <c>_</c> arm.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(Offset), "offset")]
 [JsonDerivedType(typeof(Cursor), "cursor")]
 [JsonDerivedType(typeof(None), "none")]
-public closed record DataListPaging
+public abstract record DataListPaging
 {
     private protected DataListPaging() { }
 
